@@ -646,8 +646,17 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool batch_tick_active_ = false;
     bool batch_playing_ = false;
     Transform3D batch_pose_;
+    std::vector<ResonanceStreamPlayback*> batch_voices_;
+    std::vector<ResonanceStreamPlayback*> batch_bound_voices_;
+    int32_t batch_source_handle_ = -1;
+    bool batch_update_sent_ = false;
+    bool batch_playing_known_ = false;
+    uint64_t batch_play_serial_ = 0;
+    ResonanceServer::SourceUpdateParams batch_last_update_{};
     Transform3D _source_transform() const;
     Vector3 _source_position() const;
+    bool _batch_finish_or_drain(ResonanceServer* srv, double p_delta);
+    void _batch_send_source_update(ResonanceServer* srv);
 
     void _update_stream_setup();
     /// With player_config, turns off the AudioStreamPlayer3D attenuation and max_distance so Steam Audio owns distance.
@@ -860,12 +869,13 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void set_show_directivity_gizmo(bool p_enable);
     bool get_show_directivity_gizmo() const { return show_directivity_gizmo_; }
 
-    /// Stops _process and _physics_process. ResonanceServer.update_batch then drives the node each frame with its pose.
+    /// Stops _process and _physics_process. ResonanceServer.update_batch then drives the node each frame with its pose
+    /// and volume; volume_db and max_db are no longer read.
     void set_batch_driven(bool p_enable);
     bool is_batch_driven() const { return batch_driven_; }
     /// Hides AudioStreamPlayer3D::is_playing so a batch tick asks the engine once.
     bool is_playing() const { return batch_tick_active_ ? batch_playing_ : AudioStreamPlayer3D::is_playing(); }
-    void internal_batch_tick(const Transform3D& p_pose, double p_delta);
+    void internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta);
 
     /// Queues the config for the Steam source inputs. flags is unused.
     void set_inputs(int flags = -1);

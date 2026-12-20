@@ -465,6 +465,8 @@ void ResonancePlayer::_publish_playing_for_audio() {
 }
 
 void ResonancePlayer::_refresh_effective_volume_cache() {
+    if (batch_driven_)
+        return;
     const float lin = resonance::effective_asp3d_volume_linear(get_volume_db(), get_max_db());
     cached_effective_volume_linear_.store(lin, std::memory_order_relaxed);
 }
@@ -837,7 +839,7 @@ void ResonancePlayer::_process(double delta) {
         }
     }
 
-    if (!batch_driven_ || show_directivity_gizmo_) {
+    {
         ResonanceDirectivityDrawer::Params dp;
         dp.enabled = _config_bool("directivity_enabled", false);
         dp.input_mode = _config_int("directivity_input", 0);

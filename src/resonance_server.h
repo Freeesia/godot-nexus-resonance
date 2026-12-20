@@ -1217,9 +1217,9 @@ class ResonanceServer : public Object {
     /// Does not take simulation_mutex, so the main thread never waits for the worker.
     void mark_scene_commit_pending();
     void update_listener(Vector3 pos, Vector3 dir, Vector3 up);
-    /// Sets the listener pose, then ticks each batch-driven ResonancePlayer at its pose. poses holds 12 floats per
-    /// player: basis columns x, y, z, then origin. After the first call ResonanceRuntime no longer pushes the listener.
-    void update_batch(const Transform3D& listener, const TypedArray<Node>& players, const PackedFloat32Array& poses, double delta);
+    /// Sets the listener pose, then ticks each batch-driven ResonancePlayer. sources holds 13 floats per player: basis
+    /// columns x, y, z, origin, then linear volume. After the first call ResonanceRuntime no longer pushes the listener.
+    void update_batch(const Transform3D& listener, const TypedArray<Node>& players, const PackedFloat32Array& sources, double delta);
     bool is_listener_batch_driven() const { return listener_batch_driven_; }
     void set_listener_valid(bool valid);
     /// Keeps no listener node. Without ResonanceRuntime or ResonanceListener, call notify_listener_changed_to()
