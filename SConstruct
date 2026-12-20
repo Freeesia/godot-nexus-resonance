@@ -113,7 +113,7 @@ else:
 # Copy Steam Audio runtime DLLs for Windows so nexus_resonance.dll can load (avoids Error 126: "Das angegebene Modul wurde nicht gefunden")
 if env["platform"] == "windows":
     steam_src = os.path.join(steam_audio_lib, "windows-x64" if env["arch"] == "x86_64" else "windows-x86")
-    steam_dlls = ["phonon.dll", "GPUUtilities.dll", "TrueAudioNext.dll"]
+    steam_dlls = ["phonon.dll"]
 
     def copy_steam_dlls(target, source, env):
         if not os.path.isdir(steam_src):

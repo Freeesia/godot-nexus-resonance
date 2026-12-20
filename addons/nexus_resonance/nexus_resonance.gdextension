@@ -37,14 +37,10 @@ ios.release.arm64 = "res://addons/nexus_resonance/bin/ios/libnexus_resonance.a"
 [dependencies]
 
 windows.debug.x86_64 = {
-    "res://addons/nexus_resonance/bin/windows/phonon.dll": "",
-    "res://addons/nexus_resonance/bin/windows/TrueAudioNext.dll": "",
-    "res://addons/nexus_resonance/bin/windows/GPUUtilities.dll": ""
+    "res://addons/nexus_resonance/bin/windows/phonon.dll": ""
 }
 windows.release.x86_64 = {
-    "res://addons/nexus_resonance/bin/windows/phonon.dll": "",
-    "res://addons/nexus_resonance/bin/windows/TrueAudioNext.dll": "",
-    "res://addons/nexus_resonance/bin/windows/GPUUtilities.dll": ""
+    "res://addons/nexus_resonance/bin/windows/phonon.dll": ""
 }
 linux.debug.x86_64 = {
     "res://addons/nexus_resonance/bin/linux/libphonon.so": ""
