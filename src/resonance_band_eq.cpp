@@ -133,26 +133,30 @@ void BandEq::process(float* const* channels, int channel_count, int frames, cons
         state_ = {};
         return;
     }
+    // Sample-outer, band-inner: the eight recurrences are independent, so the CPU overlaps them.
     const int count = std::min(channel_count, kMaxChannels);
     for (int ch = 0; ch < count; ++ch) {
         float* x = channels[ch];
         if (!x)
             continue;
-        for (int m = 0; m < kEqBands; ++m) {
-            if (current_db_[m] == 0.0f)
-                continue;
-            const Section s = sections_[m];
-            float z1 = state_[ch][m][0];
-            float z2 = state_[ch][m][1];
-            for (int i = 0; i < frames; ++i) {
-                const float in = x[i];
-                const float out = s.b0 * in + z1;
-                z1 = s.b1 * in - s.a1 * out + z2;
-                z2 = s.b2 * in - s.a2 * out;
-                x[i] = out;
+        auto& z = state_[ch];
+        for (int i = 0; i < frames; ++i) {
+            float v = x[i];
+            for (int m = 0; m < kEqBands; ++m) {
+                const Section& s = sections_[m];
+                const float out = s.b0 * v + z[m][0];
+                z[m][0] = s.b1 * v - s.a1 * out + z[m][1];
+                z[m][1] = s.b2 * v - s.a2 * out;
+                v = out;
             }
-            state_[ch][m][0] = z1;
-            state_[ch][m][1] = z2;
+            x[i] = v;
+        }
+        // Silence would decay the memory into denormals, which are slow to compute.
+        for (auto& section : z) {
+            for (float& value : section) {
+                if (std::abs(value) < 1.0e-15f)
+                    value = 0.0f;
+            }
         }
     }
 }
