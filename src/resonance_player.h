@@ -642,6 +642,13 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     ResonanceDirectivityDrawer directivity_drawer_;
     bool show_directivity_gizmo_ = false;
 
+    bool batch_driven_ = false;
+    bool batch_tick_active_ = false;
+    bool batch_playing_ = false;
+    Transform3D batch_pose_;
+    Transform3D _source_transform() const;
+    Vector3 _source_position() const;
+
     void _update_stream_setup();
     /// With player_config, turns off the AudioStreamPlayer3D attenuation and max_distance so Steam Audio owns distance.
     void _apply_steam_mode_asp3d_guards();
@@ -852,6 +859,13 @@ class ResonancePlayer : public AudioStreamPlayer3D {
 
     void set_show_directivity_gizmo(bool p_enable);
     bool get_show_directivity_gizmo() const { return show_directivity_gizmo_; }
+
+    /// Stops _process and _physics_process. ResonanceServer.update_batch then drives the node each frame with its pose.
+    void set_batch_driven(bool p_enable);
+    bool is_batch_driven() const { return batch_driven_; }
+    /// Hides AudioStreamPlayer3D::is_playing so a batch tick asks the engine once.
+    bool is_playing() const { return batch_tick_active_ ? batch_playing_ : AudioStreamPlayer3D::is_playing(); }
+    void internal_batch_tick(const Transform3D& p_pose, double p_delta);
 
     /// Queues the config for the Steam source inputs. flags is unused.
     void set_inputs(int flags = -1);
