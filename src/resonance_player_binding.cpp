@@ -24,12 +24,11 @@ void ResonanceReverbStream::_bind_methods() {
 }
 
 void ResonancePlayer::_bind_methods() {
-    ClassDB::bind_method(D_METHOD("set_stream", "stream"), &ResonancePlayer::set_stream);
-    ClassDB::bind_method(D_METHOD("get_stream"), &ResonancePlayer::get_stream);
+    ClassDB::bind_method(D_METHOD("set_resonance_stream", "stream"), &ResonancePlayer::set_stream);
+    ClassDB::bind_method(D_METHOD("get_resonance_stream"), &ResonancePlayer::get_stream);
     ClassDB::bind_method(D_METHOD("get_inner_stream"), &ResonancePlayer::get_inner_stream);
     ClassDB::bind_method(D_METHOD("get_inner_stream_playback"), &ResonancePlayer::get_inner_stream_playback);
-    ClassDB::bind_method(D_METHOD("play", "from_position"), &ResonancePlayer::play, DEFVAL(0.0f));
-    ClassDB::bind_method(D_METHOD("stop"), &ResonancePlayer::stop);
+    ClassDB::bind_method(D_METHOD("stop_stream"), &ResonancePlayer::stop);
     ClassDB::bind_method(D_METHOD("play_stream", "from_position"), &ResonancePlayer::play_stream, DEFVAL(0.0));
     ClassDB::bind_method(D_METHOD("play_animation_audio_clip", "stream", "from_position"), &ResonancePlayer::play_animation_audio_clip,
                          DEFVAL(0.0f));
@@ -77,5 +76,4 @@ void ResonancePlayer::_bind_methods() {
     BIND_ENUM_CONSTANT(ATTENUATION_INVERSE);
     BIND_ENUM_CONSTANT(ATTENUATION_LINEAR);
     BIND_ENUM_CONSTANT(ATTENUATION_CUSTOM_CURVE);
-    BIND_ENUM_CONSTANT(ATTENUATION_DISABLED);
 }
