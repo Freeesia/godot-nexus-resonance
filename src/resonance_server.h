@@ -61,6 +61,7 @@
 namespace godot {
 
 class ResonanceGeometry;
+class ResonancePlayer;
 
 struct OcclusionData {
     float occlusion;
@@ -388,6 +389,7 @@ class ResonanceServer : public Object {
     std::atomic<int32_t> listener_reverb_source_handle_{-1};
     std::atomic<bool> listener_reverb_enabled_{false};
     bool listener_batch_driven_ = false;
+    std::vector<ResonancePlayer*> batch_players_;
     int listener_reverb_type_ = resonance::kListenerReverbRealtime;
     bool fmod_reverb_requested_ = false;
     void _sync_listener_reverb_source();
@@ -1217,9 +1219,13 @@ class ResonanceServer : public Object {
     /// Does not take simulation_mutex, so the main thread never waits for the worker.
     void mark_scene_commit_pending();
     void update_listener(Vector3 pos, Vector3 dir, Vector3 up);
-    /// Sets the listener pose, then ticks each batch-driven ResonancePlayer. sources holds 13 floats per player: basis
-    /// columns x, y, z, origin, then linear volume. After the first call ResonanceRuntime no longer pushes the listener.
-    void update_batch(const Transform3D& listener, const TypedArray<Node>& players, const PackedFloat32Array& sources, double delta);
+    /// Sets the ResonancePlayers update_batch drives, in the order of its sources. A freed player leaves an empty slot.
+    void set_batch_players(const TypedArray<Node>& players);
+    /// Sets the listener pose, then ticks each batch-driven player from set_batch_players. sources holds 13 floats per
+    /// slot: basis columns x, y, z, origin, then linear volume. After the first call ResonanceRuntime no longer pushes the
+    /// listener.
+    void update_batch(const Transform3D& listener, const PackedFloat32Array& sources, double delta);
+    void internal_release_batch_slot(int32_t index, const ResonancePlayer* player);
     bool is_listener_batch_driven() const { return listener_batch_driven_; }
     void set_listener_valid(bool valid);
     /// Keeps no listener node. Without ResonanceRuntime or ResonanceListener, call notify_listener_changed_to()

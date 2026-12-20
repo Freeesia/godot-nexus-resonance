@@ -441,7 +441,8 @@ void ResonanceServer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_audio_frame_size_was_auto"), &ResonanceServer::get_audio_frame_size_was_auto);
     ClassDB::bind_method(D_METHOD("consume_pending_reinit_frame_size"), &ResonanceServer::consume_pending_reinit_frame_size);
     ClassDB::bind_method(D_METHOD("update_listener", "pos", "dir", "up"), &ResonanceServer::update_listener);
-    ClassDB::bind_method(D_METHOD("update_batch", "listener", "players", "sources", "delta"), &ResonanceServer::update_batch);
+    ClassDB::bind_method(D_METHOD("set_batch_players", "players"), &ResonanceServer::set_batch_players);
+    ClassDB::bind_method(D_METHOD("update_batch", "listener", "sources", "delta"), &ResonanceServer::update_batch);
     ClassDB::bind_method(D_METHOD("set_listener_valid", "valid"), &ResonanceServer::set_listener_valid);
     ClassDB::bind_method(D_METHOD("notify_listener_changed"), &ResonanceServer::notify_listener_changed);
     ClassDB::bind_method(D_METHOD("notify_listener_changed_to", "listener_node"), &ResonanceServer::notify_listener_changed_to);

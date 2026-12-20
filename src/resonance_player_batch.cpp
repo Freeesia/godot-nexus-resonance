@@ -188,15 +188,44 @@ void ResonancePlayer::_batch_send_source_update(ResonanceServer* srv) {
     batch_update_sent_ = true;
 }
 
-void ResonanceServer::update_batch(const Transform3D& listener, const TypedArray<Node>& players, const PackedFloat32Array& sources,
-                                   double delta) {
-    ERR_FAIL_COND_MSG(sources.size() != players.size() * 13, "update_batch: sources needs 13 floats per player.");
+ResonancePlayer::BatchSlot::~BatchSlot() {
+    if (index < 0)
+        return;
+    if (ResonanceServer* srv = ResonanceServer::get_singleton())
+        srv->internal_release_batch_slot(index, owner);
+}
+
+void ResonanceServer::internal_release_batch_slot(int32_t index, const ResonancePlayer* player) {
+    if (index < static_cast<int32_t>(batch_players_.size()) && batch_players_[static_cast<size_t>(index)] == player)
+        batch_players_[static_cast<size_t>(index)] = nullptr;
+}
+
+void ResonanceServer::set_batch_players(const TypedArray<Node>& players) {
+    for (ResonancePlayer* player : batch_players_) {
+        if (player)
+            player->internal_set_batch_slot(-1);
+    }
+    batch_players_.assign(static_cast<size_t>(players.size()), nullptr);
+    for (int64_t i = 0; i < players.size(); ++i) {
+        ResonancePlayer* player = Object::cast_to<ResonancePlayer>(players[i]);
+        ERR_CONTINUE_MSG(!player, "set_batch_players: each entry must be a ResonancePlayer.");
+        const int32_t listed = player->internal_get_batch_slot();
+        ERR_CONTINUE_MSG(listed >= 0 && listed < i && batch_players_[static_cast<size_t>(listed)] == player,
+                         "set_batch_players: a player is listed twice.");
+        player->internal_set_batch_slot(static_cast<int32_t>(i));
+        batch_players_[static_cast<size_t>(i)] = player;
+    }
+}
+
+void ResonanceServer::update_batch(const Transform3D& listener, const PackedFloat32Array& sources, double delta) {
+    ERR_FAIL_COND_MSG(static_cast<size_t>(sources.size()) != batch_players_.size() * 13,
+                      "update_batch: sources needs 13 floats per set_batch_players slot.");
     listener_batch_driven_ = true;
     update_listener(listener.origin, -listener.basis.get_column(2), listener.basis.get_column(1));
     set_listener_valid(true);
     const float* p = sources.ptr();
-    for (int64_t i = 0; i < players.size(); ++i, p += 13) {
-        ResonancePlayer* player = Object::cast_to<ResonancePlayer>(players[i]);
+    for (size_t i = 0; i < batch_players_.size(); ++i, p += 13) {
+        ResonancePlayer* player = batch_players_[i];
         if (!player || !player->is_batch_driven())
             continue;
         const Basis basis(Vector3(p[0], p[1], p[2]), Vector3(p[3], p[4], p[5]), Vector3(p[6], p[7], p[8]));

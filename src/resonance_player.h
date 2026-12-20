@@ -653,6 +653,13 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool batch_playing_known_ = false;
     uint64_t batch_play_serial_ = 0;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
+    /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.
+    struct BatchSlot {
+        ResonancePlayer* owner = nullptr;
+        int32_t index = -1;
+        ~BatchSlot();
+    };
+    BatchSlot batch_slot_;
     Transform3D _source_transform() const;
     Vector3 _source_position() const;
     bool _batch_finish_or_drain(ResonanceServer* srv, double p_delta);
@@ -876,6 +883,11 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// Hides AudioStreamPlayer3D::is_playing so a batch tick asks the engine once.
     bool is_playing() const { return batch_tick_active_ ? batch_playing_ : AudioStreamPlayer3D::is_playing(); }
     void internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta);
+    int32_t internal_get_batch_slot() const { return batch_slot_.index; }
+    void internal_set_batch_slot(int32_t p_index) {
+        batch_slot_.owner = this;
+        batch_slot_.index = p_index;
+    }
 
     /// Queues the config for the Steam source inputs. flags is unused.
     void set_inputs(int flags = -1);
