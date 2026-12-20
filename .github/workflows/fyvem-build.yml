@@ -19,6 +19,7 @@ jobs:
   build:
     name: ${{ matrix.name }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - name: Linux x86_64
@@ -45,15 +46,22 @@ jobs:
         run: ${{ matrix.python }} -m pip install scons
 
       - name: Cache Steam Audio SDK
+        id: steamaudio
         uses: actions/cache@v5
         with:
           path: src/lib/steamaudio
           key: steamaudio-${{ hashFiles('scripts/install_steam_audio.py') }}
 
+      # The upstream script needs unzip, which the Windows runner lacks.
       - name: Install Steam Audio SDK
-        env:
-          PYTHON: ${{ matrix.python }}
-        run: bash .github/scripts/install_steam_audio_ci.sh
+        if: steps.steamaudio.outputs.cache-hit != 'true'
+        run: |
+          version=$(${{ matrix.python }} -c "import re; print(re.search(r'STEAM_AUDIO_VERSION\\s*=\\s*\"(.+?)\"', open('scripts/install_steam_audio.py').read()).group(1))")
+          curl -fsSL -o steamaudio.zip "https://github.com/ValveSoftware/steam-audio/releases/download/v${version}/steamaudio_${version}.zip"
+          ${{ matrix.python }} -m zipfile -e steamaudio.zip src/lib/
+          rm steamaudio.zip
+          if [ -d "src/lib/steamaudio_${version}" ]; then mv "src/lib/steamaudio_${version}" src/lib/steamaudio; fi
+          test -d src/lib/steamaudio/lib
 
       - name: Copy Steam Audio runtime library
         run: |
