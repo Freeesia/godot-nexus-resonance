@@ -651,6 +651,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int32_t batch_source_handle_ = -1;
     bool batch_update_sent_ = false;
     bool batch_playing_known_ = false;
+    bool batch_internal_stopped_ = false;
     uint64_t batch_play_serial_ = 0;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
     /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.

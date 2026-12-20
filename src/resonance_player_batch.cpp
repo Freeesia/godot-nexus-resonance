@@ -43,13 +43,22 @@ void ResonancePlayer::set_batch_driven(bool p_enable) {
     batch_playing_known_ = false;
     batch_source_handle_ = -1;
     batch_bound_voices_.clear();
+    batch_internal_stopped_ = false;
     if (p_enable) {
         if (is_inside_tree())
             batch_pose_ = get_global_transform();
         set_process(false);
         set_physics_process(false);
+        // Steam Audio spatializes the output. With these the volume Godot computes for the playback stays constant, so the
+        // batch tick can stop the internal physics processing once the playback has started.
+        set_panning_strength(0.0f);
+        set_area_mask(0);
+        set_doppler_tracking(DOPPLER_TRACKING_DISABLED);
+        set_emission_angle_enabled(false);
         return;
     }
+    if (AudioStreamPlayer3D::is_playing())
+        set_physics_process_internal(true);
     Engine* eng = Engine::get_singleton();
     set_process(player_config.is_valid() && !(eng && eng->is_editor_hint()));
     _refresh_effective_volume_cache();
@@ -78,6 +87,8 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
     // Only play() and the stops in this file change the playing state while voices are registered. A stop with no voice
     // to soft-stop leaves the list empty, so the engine is asked again then.
     const bool replayed = play_serial_ != batch_play_serial_;
+    if (replayed)
+        batch_internal_stopped_ = false;
     if (replayed || batch_voices_.empty() || !batch_playing_known_) {
         batch_playing_ = AudioStreamPlayer3D::is_playing();
         batch_playing_known_ = true;
@@ -91,6 +102,12 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             batch_play_serial_ = play_serial_;
         else
             batch_voices_.push_back(newest);
+    }
+    // A voice registers in its _start, which the internal physics processing calls. After that the processing would only
+    // recompute the constant volume each mix; the finish and the tail are handled below.
+    if (!batch_internal_stopped_ && batch_play_serial_ == play_serial_ && !batch_voices_.empty()) {
+        set_physics_process_internal(false);
+        batch_internal_stopped_ = true;
     }
     for (ResonanceStreamPlayback* pb : batch_voices_) {
         if (pb)
