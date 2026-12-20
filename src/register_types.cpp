@@ -1,6 +1,7 @@
 #include "register_types.h"
 #include "resonance_ambisonic_player.h"
 #include "resonance_audio_effect.h"
+#include "resonance_submix_effect.h"
 #include "resonance_coda_event_emitter.h"
 #include "resonance_dynamic_geometry.h"
 #include "resonance_exit_pins.h"
@@ -48,6 +49,8 @@ void initialize_nexus_resonance_module(godot::ModuleInitializationLevel p_level)
 
         ClassDB::register_class<ResonanceAudioEffect>();
         ClassDB::register_internal_class<ResonanceAudioEffectInstance>();
+        ClassDB::register_class<ResonanceSubmixEffect>();
+        ClassDB::register_internal_class<ResonanceSubmixEffectInstance>();
 
         ClassDB::register_class<ResonancePlayer>();
         ClassDB::register_internal_class<ResonanceStream>();

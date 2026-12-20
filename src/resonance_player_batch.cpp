@@ -318,6 +318,10 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
                 voice.has_valid_reverb = false;
             }
         }
+        if (pb->submix_published_ != batch_submix_.serial) {
+            pb->submix_slot_.publish(batch_submix_);
+            pb->submix_published_ = batch_submix_.serial;
+        }
         pb->update_parameters(voice);
     }
     last_pushed_playback_params_ = new_params;
@@ -387,4 +391,15 @@ void ResonanceServer::update_batch(const Transform3D& listener, const PackedFloa
         const Basis basis(Vector3(p[0], p[1], p[2]), Vector3(p[3], p[4], p[5]), Vector3(p[6], p[7], p[8]));
         player->internal_batch_tick(this, Transform3D(basis, Vector3(p[9], p[10], p[11])), p[12], delta);
     }
+}
+
+void ResonancePlayer::set_submix(const PackedFloat32Array& p_effects, float p_gain_left, float p_gain_right) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_submix: the player must be batch_driven.");
+    ERR_FAIL_COND_MSG(!batch_submix_.set(p_effects, p_gain_left, p_gain_right),
+                      "ResonancePlayer.set_submix: effects must be up to 8 groups of 7 floats.");
+}
+
+void ResonanceStreamPlayback::_sync_submix() {
+    if (submix_slot_.consume())
+        submix_chain_.configure(submix_slot_.front(), static_cast<float>(current_sample_rate));
 }
