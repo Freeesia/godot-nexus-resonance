@@ -13,7 +13,7 @@ constexpr double kLowShelfCorner = 176.7766952966369;
 constexpr double kHighShelfCorner = 11313.708498984761;
 /// Gain used for a filter whose last solution is near 0 dB, where its response no longer tells its shape.
 constexpr double kPrototypeDb = 17.0;
-constexpr int kSolveIterations = 4;
+constexpr int kSolveIterationsFromRest = 4;
 
 struct Coefficients {
     double b0, b1, b2, a1, a2;
@@ -79,10 +79,13 @@ void solve_in_place(double (&m)[kEqBands][kEqBands], double (&x)[kEqBands]) {
 }
 } // namespace
 
-BandDecibels solve_band_filters(const BandDecibels& target_db, float mix_rate) {
-    BandDecibels result{};
-    if (std::all_of(target_db.begin(), target_db.end(), [](float t) { return t == 0.0f; }))
-        return result;
+void solve_band_filters(const BandDecibels& target_db, float mix_rate, BandDecibels& gains_db) {
+    const auto is_zero = [](float v) { return v == 0.0f; };
+    if (std::all_of(target_db.begin(), target_db.end(), is_zero)) {
+        gains_db = {};
+        return;
+    }
+    const bool from_rest = std::all_of(gains_db.begin(), gains_db.end(), is_zero);
     const double rate = mix_rate;
     double cos_w[kEqBands];
     double cos_2w[kEqBands];
@@ -92,8 +95,10 @@ BandDecibels solve_band_filters(const BandDecibels& target_db, float mix_rate) {
         cos_2w[k] = std::cos(2.0 * w);
     }
     double gains[kEqBands];
-    std::fill(std::begin(gains), std::end(gains), kPrototypeDb);
-    for (int iteration = 0; iteration < kSolveIterations; ++iteration) {
+    for (int m = 0; m < kEqBands; ++m)
+        gains[m] = from_rest ? kPrototypeDb : gains_db[m];
+    const int iterations = from_rest ? kSolveIterationsFromRest : 1;
+    for (int iteration = 0; iteration < iterations; ++iteration) {
         double interaction[kEqBands][kEqBands];
         for (int m = 0; m < kEqBands; ++m) {
             const double g = std::abs(gains[m]) < 0.1 ? kPrototypeDb : gains[m];
@@ -106,8 +111,7 @@ BandDecibels solve_band_filters(const BandDecibels& target_db, float mix_rate) {
         solve_in_place(interaction, gains);
     }
     for (int m = 0; m < kEqBands; ++m)
-        result[m] = static_cast<float>(gains[m]);
-    return result;
+        gains_db[m] = static_cast<float>(gains[m]);
 }
 
 void BandEq::process(float* const* channels, int channel_count, int frames, const BandDecibels& target_db,

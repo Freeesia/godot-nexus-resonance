@@ -13,6 +13,7 @@
 #include <godot_cpp/classes/engine.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 using namespace godot;
 
@@ -420,10 +421,14 @@ void ResonanceServer::update_batch_bands(const PackedFloat32Array& direct_db) {
 }
 
 void ResonancePlayer::internal_set_direct_bands(const float* p_decibels, float p_mix_rate) {
-    if (std::equal(batch_direct_target_.begin(), batch_direct_target_.end(), p_decibels))
+    // Changes under 0.05 dB are not heard; skipping them keeps still speakers from costing a solve each update.
+    bool moved = false;
+    for (int i = 0; i < resonance::kEqBands; ++i)
+        moved |= std::abs(p_decibels[i] - batch_direct_target_[i]) >= 0.05f;
+    if (!moved)
         return;
     std::copy_n(p_decibels, resonance::kEqBands, batch_direct_target_.begin());
-    batch_bands_.direct = resonance::solve_band_filters(batch_direct_target_, p_mix_rate);
+    resonance::solve_band_filters(batch_direct_target_, p_mix_rate, batch_bands_.direct);
     ++batch_bands_.serial;
 }
 
@@ -434,6 +439,7 @@ void ResonancePlayer::set_indirect_bands(const PackedFloat32Array& p_decibels) {
     ERR_FAIL_NULL(srv);
     resonance::BandDecibels target{};
     std::copy_n(p_decibels.ptr(), resonance::kEqBands, target.begin());
-    batch_bands_.indirect = resonance::solve_band_filters(target, static_cast<float>(srv->get_sample_rate()));
+    batch_bands_.indirect = {};
+    resonance::solve_band_filters(target, static_cast<float>(srv->get_sample_rate()), batch_bands_.indirect);
     ++batch_bands_.serial;
 }

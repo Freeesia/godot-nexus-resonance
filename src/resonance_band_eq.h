@@ -19,9 +19,11 @@ struct BandGains {
     uint32_t serial = 0;
 };
 
-/// Main thread. The filter gains (dB) whose cascade meets target_db (dB at the octave centres) at the centres. The
-/// interaction of neighbouring filters is solved by re-linearising around the last solution (Valimaki and Liski 2017).
-BandDecibels solve_band_filters(const BandDecibels& target_db, float mix_rate);
+/// Main thread. Moves gains (filter gains in dB) towards the ones whose cascade meets target_db (dB at the octave centres)
+/// at the centres. The interaction of neighbouring filters is solved by re-linearising around the current gains (Valimaki
+/// and Liski 2017): four times from rest when gains are all 0 dB, otherwise once, as a target that moves a little from
+/// the last solved one is met by one step from the last gains.
+void solve_band_filters(const BandDecibels& target_db, float mix_rate, BandDecibels& gains);
 
 /// Audio-thread cascade over up to kMaxChannels channels. Filter gains move to the target with a 50 ms time constant.
 /// No allocation.
