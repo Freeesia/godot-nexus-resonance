@@ -664,6 +664,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     Vector3 _source_position() const;
     bool _batch_finish_or_drain(ResonanceServer* srv, double p_delta);
     void _batch_send_source_update(ResonanceServer* srv);
+    void _batch_sync_playback(ResonanceServer* srv, double p_delta);
+    void _batch_apply_playback_params(ResonanceServer* srv, ResonanceDebugData* opt_debug_out, double delta_seconds);
 
     void _update_stream_setup();
     /// With player_config, turns off the AudioStreamPlayer3D attenuation and max_distance so Steam Audio owns distance.

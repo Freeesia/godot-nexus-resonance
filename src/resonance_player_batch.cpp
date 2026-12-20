@@ -4,9 +4,11 @@
 // max_db, and sends the source update only when it differs from the last one sent.
 
 #include "resonance_constants.h"
+#include "resonance_playback_lod_policy.h"
 #include "resonance_player.h"
 #include "resonance_server.h"
 #include "resonance_soft_stop_watchdog_policy.h"
+#include "resonance_source_update_policy.h"
 
 #include <godot_cpp/classes/engine.hpp>
 
@@ -114,7 +116,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
                 batch_update_sent_ = false;
             }
             _batch_send_source_update(srv);
-            _sync_playback_simulation_frame(p_delta, srv, false);
+            _batch_sync_playback(srv, p_delta);
         }
     }
     batch_tick_active_ = false;
@@ -186,6 +188,143 @@ void ResonancePlayer::_batch_send_source_update(ResonanceServer* srv) {
     source_simulation_active_pushed_ = params.simulation_active;
     batch_last_update_ = params;
     batch_update_sent_ = true;
+}
+
+// Copy of ResonancePlayer::_sync_playback_simulation_frame with show_debug_hud false (upstream v1.2.0, 8e5a75c). The caller
+// has synced the config and the voices. A player excluded from debug skips the debug overlay data.
+void ResonancePlayer::_batch_sync_playback(ResonanceServer* srv, double p_delta) {
+    if (!srv->is_simulating())
+        return;
+    if (_reverb_send_wanted(srv) != reverb_send_active_)
+        _sync_reverb_send_child(srv);
+    const bool coeff_smooth_active = (config_cache_.playback_coeff_smoothing_time > 0.0f) &&
+                                     ((config_cache_.occlusion_input == 0) || (config_cache_.transmission_input == 0));
+    const bool lod_gate_open = _playback_lod_should_apply_playback_params(p_delta, false, batch_pose_.origin);
+    const bool virtual_state_changed = _update_voice_virtual_state(srv, p_delta);
+    const bool apply_playback =
+        resonance::playback_should_apply_full_params(lod_gate_open, coeff_smooth_active, virtual_state_changed);
+
+    const bool debug = !exclude_from_debug_;
+    ResonanceDebugData dbg_data;
+    if (apply_playback)
+        _batch_apply_playback_params(srv, debug ? &dbg_data : nullptr, p_delta);
+    else if (resonance::playback_lod_should_push_coeff_refresh(false))
+        _apply_playback_coeff_refresh_from_simulation(srv, p_delta);
+    else if (debug)
+        dbg_data = debug_overlay_last_data_;
+    if (!debug)
+        return;
+
+    _apply_debug_hud_overlay_hints(dbg_data, !apply_playback);
+    _enrich_debug_overlay_signal_levels(dbg_data, srv, false, false);
+    if (apply_playback) {
+        debug_overlay_last_data_ = dbg_data;
+        debug_overlay_has_last_data_ = true;
+    }
+    _sync_player_debug_drawer(p_delta, srv, dbg_data, false);
+}
+
+// Copy of ResonancePlayer::_apply_playback_params_from_simulation and _broadcast_update_parameters (upstream v1.2.0,
+// 8e5a75c). The calculation is the same. It sends to batch_bound_voices_ instead of copying the voice list, asks the engine
+// for the viewport only for perspective correction, and leaves the voice binding to the batch tick.
+void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, ResonanceDebugData* opt_debug_out, double delta_seconds) {
+    ensure_shared_reflection_on_main(srv);
+    if (!srv->is_source_spatial_output_ready(source_handle))
+        return;
+
+    const ConfigCache& c = config_cache_;
+    Vector3 listener_pos;
+    IPLCoordinateSpace3 listener_orient;
+    _compute_listener_data(srv, listener_pos, listener_orient);
+
+    const Vector3 source_pos = batch_pose_.origin;
+    OcclusionData occ_data = srv->get_source_occlusion_data(source_handle);
+    float dist = source_pos.distance_to(listener_pos);
+    float attenuation;
+    _compute_attenuation(dist, occ_data, attenuation);
+
+    Vector3 air_abs;
+    if (c.air_absorption_enabled && c.air_absorption_input == 1) {
+        air_abs.x = CLAMP(c.air_absorption_low, 0.0f, 1.0f);
+        air_abs.y = CLAMP(c.air_absorption_mid, 0.0f, 1.0f);
+        air_abs.z = CLAMP(c.air_absorption_high, 0.0f, 1.0f);
+    } else {
+        air_abs = Vector3(occ_data.air_absorption[0], occ_data.air_absorption[1], occ_data.air_absorption[2]);
+    }
+    float occ_val = 0.0f;
+    float tx_low = 0.0f;
+    float tx_mid = 0.0f;
+    float tx_high = 0.0f;
+    float directivity_val = 0.0f;
+    _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
+
+    IPLReflectionEffectParams ignored_params{};
+    bool has_reverb = srv->peek_reverb_params_likely_available(source_handle);
+    if (!has_reverb)
+        has_reverb = srv->fetch_reverb_params(source_handle, ignored_params);
+
+    const bool direct_enabled = resonance::playback_enable_direct(srv->is_output_direct_enabled());
+    const bool reverb_enabled = _playback_wet_enabled(srv);
+
+    const bool apply_perspective =
+        (c.perspective_override == 1) || (c.perspective_override == -1 && srv->is_perspective_correction_enabled());
+    Vector3 effective_source_pos = source_pos;
+    if (apply_perspective) {
+        const float perspective_factor_val =
+            (c.perspective_override == 1)
+                ? CLAMP(c.perspective_factor, resonance::kPlayerPerspectiveFactorMin, resonance::kPlayerPerspectiveFactorMax)
+                : srv->get_perspective_correction_factor();
+        effective_source_pos = _apply_perspective_correction(listener_pos, get_viewport(), true, perspective_factor_val);
+    }
+
+    PlaybackParameters new_params =
+        _build_playback_params(listener_pos, listener_orient, attenuation, dist, effective_source_pos, occ_val, tx_low, tx_mid,
+                               tx_high, directivity_val, air_abs, has_reverb, direct_enabled, reverb_enabled);
+    new_params.virtualized = voice_virtual_state_.virtualized;
+
+    const bool initialized = srv->is_initialized();
+    for (ResonanceStreamPlayback* pb : batch_bound_voices_) {
+        if (!pb)
+            continue;
+        PlaybackParameters voice = new_params;
+        if (new_params.source_handle >= 0) {
+            const int32_t owned = pb->get_voice_source_handle();
+            if (owned >= 0) {
+                voice.source_handle = owned;
+                if (initialized) {
+                    IPLReflectionEffectParams params{};
+                    voice.has_valid_reverb =
+                        srv->peek_reverb_params_likely_available(owned) || srv->fetch_reverb_params(owned, params);
+                }
+            } else {
+                voice.source_handle = -1;
+                voice.has_valid_reverb = false;
+            }
+        }
+        pb->update_parameters(voice);
+    }
+    last_pushed_playback_params_ = new_params;
+    last_pushed_playback_params_valid_ = true;
+
+    if (opt_debug_out) {
+        opt_debug_out->source_pos = source_pos;
+        opt_debug_out->listener_pos = listener_pos;
+        opt_debug_out->occlusion = occ_val;
+        opt_debug_out->transmission[0] = tx_low;
+        opt_debug_out->transmission[1] = tx_mid;
+        opt_debug_out->transmission[2] = tx_high;
+        opt_debug_out->hit0_transmission[0] = occ_data.hit0_transmission[0];
+        opt_debug_out->hit0_transmission[1] = occ_data.hit0_transmission[1];
+        opt_debug_out->hit0_transmission[2] = occ_data.hit0_transmission[2];
+        opt_debug_out->hit0_valid = occ_data.hit0_valid;
+        opt_debug_out->num_transmission_rays = occ_data.num_transmission_rays;
+        opt_debug_out->attenuation = attenuation;
+        opt_debug_out->distance = dist;
+        opt_debug_out->air_absorption = air_abs;
+        opt_debug_out->directivity_val = directivity_val;
+        opt_debug_out->air_abs_enabled = c.air_absorption_enabled;
+        opt_debug_out->directivity_enabled = c.directivity_enabled;
+    }
 }
 
 ResonancePlayer::BatchSlot::~BatchSlot() {
