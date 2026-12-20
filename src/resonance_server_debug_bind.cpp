@@ -443,6 +443,7 @@ void ResonanceServer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("update_listener", "pos", "dir", "up"), &ResonanceServer::update_listener);
     ClassDB::bind_method(D_METHOD("set_batch_players", "players"), &ResonanceServer::set_batch_players);
     ClassDB::bind_method(D_METHOD("update_batch", "listener", "sources", "delta"), &ResonanceServer::update_batch);
+    ClassDB::bind_method(D_METHOD("set_listener_reverb", "enabled", "reverb_type"), &ResonanceServer::set_listener_reverb);
     ClassDB::bind_method(D_METHOD("update_batch_bands", "direct_db"), &ResonanceServer::update_batch_bands);
     ClassDB::bind_method(D_METHOD("get_batch_direct_gains"), &ResonanceServer::get_batch_direct_gains);
     ClassDB::bind_method(D_METHOD("set_listener_valid", "valid"), &ResonanceServer::set_listener_valid);
