@@ -126,6 +126,8 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             _try_ensure_source_and_sync(srv, true);
         if (source_handle >= 0) {
             _ensure_config_valid();
+            if (batch_source_reflections_ >= 0)
+                config_cache_.reflections_enabled = batch_source_reflections_;
             if (source_handle != batch_source_handle_ || batch_voices_ != batch_bound_voices_) {
                 _ensure_voice_sources(srv);
                 _setup_attenuation(srv);
@@ -299,6 +301,11 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
         _build_playback_params(listener_pos, listener_orient, attenuation, dist, effective_source_pos, occ_val, tx_low, tx_mid,
                                tx_high, directivity_val, air_abs, has_reverb, direct_enabled, reverb_enabled);
     new_params.virtualized = voice_virtual_state_.virtualized;
+    // Per-source reflections carry their own tail, so the source leaves the shared listener reverb.
+    if (batch_source_reflections_ == 1)
+        new_params.reverb_send = false;
+    batch_direct_gain_ = cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation *
+                         (occ_val + (1.0f - occ_val) * tx_mid);
 
     const bool initialized = srv->is_initialized();
     for (ResonanceStreamPlayback* pb : batch_bound_voices_) {
@@ -442,4 +449,20 @@ void ResonancePlayer::set_indirect_bands(const PackedFloat32Array& p_decibels) {
     batch_bands_.indirect = {};
     resonance::solve_band_filters(target, static_cast<float>(srv->get_sample_rate()), batch_bands_.indirect);
     ++batch_bands_.serial;
+}
+
+void ResonancePlayer::set_source_reflections(bool p_enabled) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_source_reflections: the player must be batch_driven.");
+    batch_source_reflections_ = p_enabled ? 1 : 0;
+}
+
+PackedFloat32Array ResonanceServer::get_batch_direct_gains() const {
+    PackedFloat32Array gains;
+    gains.resize(static_cast<int64_t>(batch_players_.size()));
+    float* out = gains.ptrw();
+    for (size_t i = 0; i < batch_players_.size(); ++i) {
+        const ResonancePlayer* player = batch_players_[i];
+        out[i] = player && player->is_batch_driven() ? player->internal_get_batch_direct_gain() : 0.0f;
+    }
+    return gains;
 }

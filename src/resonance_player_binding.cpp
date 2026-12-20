@@ -62,6 +62,7 @@ void ResonancePlayer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_batch_driven"), &ResonancePlayer::is_batch_driven);
     ClassDB::bind_method(D_METHOD("set_submix", "effects", "gain_left", "gain_right"), &ResonancePlayer::set_submix);
     ClassDB::bind_method(D_METHOD("set_indirect_bands", "decibels"), &ResonancePlayer::set_indirect_bands);
+    ClassDB::bind_method(D_METHOD("set_source_reflections", "enabled"), &ResonancePlayer::set_source_reflections);
     ClassDB::bind_method(D_METHOD("_on_player_config_changed_refresh_gizmo"), &ResonancePlayer::_on_player_config_changed_refresh_gizmo);
     ClassDB::bind_method(D_METHOD("set_inputs", "flags"), &ResonancePlayer::set_inputs, DEFVAL(-1));
     ClassDB::bind_method(D_METHOD("get_outputs"), &ResonancePlayer::get_outputs);

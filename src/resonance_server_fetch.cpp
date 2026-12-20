@@ -172,13 +172,14 @@ bool ResonanceServer::peek_reverb_params_likely_available(int32_t handle) const 
 }
 
 bool ResonanceServer::_source_reflection_fetch_allowed(int32_t handle, bool reflections_have_run) const {
-    if (_uses_parametric_or_hybrid() || reflection_type == resonance::kReflectionTan) {
+    const int type = get_reflection_type_of(handle); // Fyvem-Change: mixed-reflection-types.
+    if (_uses_parametric_or_hybrid(type) || type == resonance::kReflectionTan) {
         if (max_rays == 0 && !probe_batch_registry_.has_any_batches())
             return false;
     }
-    if (_uses_parametric_or_hybrid() && !reflections_have_run)
+    if (_uses_parametric_or_hybrid(type) && !reflections_have_run)
         return false;
-    if (_uses_parametric_or_hybrid() && source_table_.is_reflections_pending(handle))
+    if (_uses_parametric_or_hybrid(type) && source_table_.is_reflections_pending(handle))
         return false;
     return true;
 }
@@ -211,6 +212,7 @@ void ResonanceServer::_invalidate_pathing_cache_for_active_sources_assume_locked
 }
 
 bool ResonanceServer::fetch_reverb_params(int32_t handle, IPLReflectionEffectParams& out_params, bool* out_epoch_fresh) {
+    const int type = get_reflection_type_of(handle); // Fyvem-Change: mixed-reflection-types.
     if (handle < 0 || !_ctx() || handle >= kMaxCacheHandles)
         return false;
     if (source_table_.is_attach_pending(handle))
@@ -220,7 +222,7 @@ bool ResonanceServer::fetch_reverb_params(int32_t handle, IPLReflectionEffectPar
 
     bool result = false;
     bool epoch_fresh = false;
-    if (reflection_type == resonance::kReflectionParametric) {
+    if (type == resonance::kReflectionParametric) {
         const int front = reverb_param_cache_front_.load(std::memory_order_acquire);
         const uint32_t epoch = reverb_param_cache_epoch_[front];
         const CachedParametricReverb& e = reverb_param_cache_[static_cast<size_t>(front)][static_cast<size_t>(handle)];
@@ -241,14 +243,14 @@ bool ResonanceServer::fetch_reverb_params(int32_t handle, IPLReflectionEffectPar
                 instrumentation_fetch_cache_miss.fetch_add(1, std::memory_order_relaxed);
             }
         }
-    } else if (_uses_convolution_or_hybrid_or_tan()) {
+    } else if (_uses_convolution_or_hybrid_or_tan(type)) {
         const int front = reflection_param_cache_front_.load(std::memory_order_acquire);
         const uint32_t epoch_front = reflection_param_cache_epoch_[front];
         const CachedReflectionParams& e_front = reflection_param_cache_[static_cast<size_t>(front)][static_cast<size_t>(handle)];
 
         auto copy_conv_entry = [&](const CachedReflectionParams& e) {
             out_params = e.params;
-            if (reflection_type == resonance::kReflectionTan)
+            if (type == resonance::kReflectionTan)
                 out_params.tanDevice = _tan();
         };
 
@@ -259,7 +261,7 @@ bool ResonanceServer::fetch_reverb_params(int32_t handle, IPLReflectionEffectPar
             result = true;
             epoch_fresh = true;
             instrumentation_fetch_cache_hit.fetch_add(1, std::memory_order_relaxed);
-        } else if (ir_gen_live && resonance::reflection_stale_epoch_usable_for_mix(reflection_type, e_front.params)) {
+        } else if (ir_gen_live && resonance::reflection_stale_epoch_usable_for_mix(type, e_front.params)) {
             copy_conv_entry(e_front);
             result = true;
             instrumentation_fetch_refl_stale_epoch_fallback.fetch_add(1, std::memory_order_relaxed);
@@ -368,6 +370,7 @@ bool ResonanceServer::_worker_fetch_reflection_into_back(resonance::SimulationAc
                                                          bool reflections_have_run, bool sync_after_run_reflections,
                                                          uint64_t& out_microseconds) {
     out_microseconds = 0;
+    const int type = get_reflection_type_of(handle); // Fyvem-Change: mixed-reflection-types.
     if (!_source_reflection_fetch_allowed(handle, reflections_have_run))
         return false;
     if (!source_table_.takes_part_in(resonance::SourcePass::kReflections, handle))
@@ -375,7 +378,7 @@ bool ResonanceServer::_worker_fetch_reflection_into_back(resonance::SimulationAc
 
     const auto t0 = std::chrono::steady_clock::now();
     IPLSimulationOutputs outputs{};
-    if (_uses_parametric_or_hybrid())
+    if (_uses_parametric_or_hybrid(type))
         outputs.reflections.type = IPL_REFLECTIONEFFECTTYPE_PARAMETRIC;
     iplSourceGetOutputs(src, IPL_SIMULATIONFLAGS_REFLECTIONS, &outputs);
 
@@ -383,16 +386,16 @@ bool ResonanceServer::_worker_fetch_reflection_into_back(resonance::SimulationAc
     const bool last_good_valid = handle >= 0 && handle < kMaxCacheHandles &&
                                  last_good_reflection_valid_[static_cast<size_t>(handle)].load(std::memory_order_relaxed) != 0;
     const bool use_last_good_conv =
-        resonance::reflection_worker_use_last_good_conv(has_convolution, reflection_type, last_good_valid,
+        resonance::reflection_worker_use_last_good_conv(has_convolution, type, last_good_valid,
                                                         sync_after_run_reflections);
     bool has_parametric = (outputs.reflections.reverbTimes[0] > 0 || outputs.reflections.reverbTimes[1] > 0 ||
                            outputs.reflections.reverbTimes[2] > 0);
-    bool has_hybrid = (reflection_type == resonance::kReflectionHybrid &&
+    bool has_hybrid = (type == resonance::kReflectionHybrid &&
                        (has_convolution || outputs.reflections.reverbTimes[0] > 0));
-    bool has_tan = (reflection_type == resonance::kReflectionTan && outputs.reflections.tanSlot >= 0 && _tan());
+    bool has_tan = (type == resonance::kReflectionTan && outputs.reflections.tanSlot >= 0 && _tan());
 
     const bool usable = has_convolution || use_last_good_conv ||
-                        (reflection_type == resonance::kReflectionParametric && has_parametric) || has_hybrid || has_tan;
+                        (type == resonance::kReflectionParametric && has_parametric) || has_hybrid || has_tan;
     if (!usable) {
         const auto t1 = std::chrono::steady_clock::now();
         out_microseconds = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
@@ -424,14 +427,14 @@ bool ResonanceServer::_worker_fetch_reflection_into_back(resonance::SimulationAc
             } else {
                 out_params.ir = nullptr;
                 has_convolution = false;
-                has_hybrid = (reflection_type == resonance::kReflectionHybrid && outputs.reflections.reverbTimes[0] > 0);
+                has_hybrid = (type == resonance::kReflectionHybrid && outputs.reflections.reverbTimes[0] > 0);
             }
         }
     }
 
-    const bool hybrid_conv_and_param = (reflection_type == resonance::kReflectionHybrid && has_convolution && has_parametric);
-    out_params.type = resonance::reflection_effect_type_for_mode(reflection_type, hybrid_conv_and_param);
-    if (reflection_type == resonance::kReflectionTan)
+    const bool hybrid_conv_and_param = (type == resonance::kReflectionHybrid && has_convolution && has_parametric);
+    out_params.type = resonance::reflection_effect_type_for_mode(type, hybrid_conv_and_param);
+    if (type == resonance::kReflectionTan)
         out_params.tanDevice = _tan();
 
     if (handle >= 0 && handle < kMaxCacheHandles) {
@@ -444,7 +447,7 @@ bool ResonanceServer::_worker_fetch_reflection_into_back(resonance::SimulationAc
         }
     }
 
-    if (reflection_type == resonance::kReflectionParametric && has_parametric) {
+    if (type == resonance::kReflectionParametric && has_parametric) {
         CachedParametricReverb cr{};
         for (int i = 0; i < resonance::kReverbBandCount; i++) {
             cr.reverbTimes[i] = resonance::clamp_reverb_time(outputs.reflections.reverbTimes[i]);
@@ -453,7 +456,7 @@ bool ResonanceServer::_worker_fetch_reflection_into_back(resonance::SimulationAc
         cr.epoch = reverb_param_cache_epoch_[reverb_back];
         reverb_param_cache_[static_cast<size_t>(reverb_back)][static_cast<size_t>(handle)] = std::move(cr);
     }
-    if (_uses_convolution_or_hybrid_or_tan() && (has_convolution || has_hybrid || has_tan)) {
+    if (_uses_convolution_or_hybrid_or_tan(type) && (has_convolution || has_hybrid || has_tan)) {
         CachedReflectionParams rp{};
         rp.params = out_params;
         rp.epoch = reflection_param_cache_epoch_[refl_back];
@@ -505,9 +508,9 @@ void ResonanceServer::_worker_sync_fetch_caches(resonance::SimulationAccess acce
     // Bump before the fill so the audio thread can tell a stale slot after the front flips.
     if (refresh_direct_outputs)
         resonance::bump_slot_epoch(occlusion_cache_epoch_[occ_back]);
-    if (refresh_reflection_outputs && reflection_type == resonance::kReflectionParametric)
+    if (refresh_reflection_outputs && _any_reflection_type([](int t) { return t == resonance::kReflectionParametric; }))
         resonance::bump_slot_epoch(reverb_param_cache_epoch_[reverb_back]);
-    if (refresh_reflection_outputs && _uses_convolution_or_hybrid_or_tan())
+    if (refresh_reflection_outputs && _any_reflection_type(_uses_convolution_or_hybrid_or_tan))
         resonance::bump_slot_epoch(reflection_param_cache_epoch_[refl_back]);
     if (refresh_pathing_outputs)
         resonance::bump_slot_epoch(pathing_param_cache_epoch_[path_back]);
@@ -577,9 +580,9 @@ void ResonanceServer::_worker_sync_fetch_caches(resonance::SimulationAccess acce
     // Flip only after every handle of this tick is filled.
     if (refresh_direct_outputs)
         occlusion_cache_front_.store(occ_back, std::memory_order_release);
-    if (refresh_reflection_outputs && reflection_type == resonance::kReflectionParametric)
+    if (refresh_reflection_outputs && _any_reflection_type([](int t) { return t == resonance::kReflectionParametric; }))
         reverb_param_cache_front_.store(reverb_back, std::memory_order_release);
-    if (refresh_reflection_outputs && _uses_convolution_or_hybrid_or_tan())
+    if (refresh_reflection_outputs && _any_reflection_type(_uses_convolution_or_hybrid_or_tan))
         reflection_param_cache_front_.store(refl_back, std::memory_order_release);
     if (refresh_pathing_outputs)
         pathing_param_cache_front_.store(path_back, std::memory_order_release);

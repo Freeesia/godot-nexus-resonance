@@ -23,6 +23,8 @@ struct ResonanceServerConfig {
     float reverb_influence_radius = resonance::kBakedEndpointRadius;
 
     int reflection_type = 0;
+    /// Per-source reflections (Fyvem-Change: mixed-reflection-types). -1 = reflection_type.
+    int source_reflection_type = -1;
     float hybrid_reverb_transition_time = 1.0f;
     float hybrid_reverb_overlap_percent = 0.25f;
     int transmission_type = 1;

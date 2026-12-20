@@ -205,7 +205,8 @@ void ResonanceStreamPlayback::_init_wet_effects(ResonanceServer* srv) {
     if (ResonancePlayer* owner = owner_player())
         owner->ensure_shared_reflection_on_main(srv);
     path_processor.initialize(context, current_sample_rate, frame_size_, order);
-    if (resonance::voice_needs_reverb_decoder(true, srv->get_reflection_type()))
+    // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
+    if (resonance::voice_needs_reverb_decoder(true, srv->get_source_reflection_type()))
         mixer_processor.initialize(context, current_sample_rate, frame_size_, order);
     wet_effects_initialized_ = true;
 }
@@ -870,7 +871,8 @@ int32_t ResonanceStreamPlayback::_mix_drain_zero_input_tails(AudioFrame* buffer,
         const bool path_bufs = sa_path_out_buffer.data && sa_path_out_buffer.data[0] && sa_path_out_buffer.data[1];
         bool reflection_will_pull = false;
         if (gate_open && srv && current_source_handle >= 0 && reflection_have_params && reflection_tail > 0) {
-            const int eos_refl_type = srv->get_reflection_type();
+            // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
+            const int eos_refl_type = srv->get_source_reflection_type();
             bool mixer_available = true;
             if (eos_refl_type == resonance::kReflectionConvolution || eos_refl_type == resonance::kReflectionTan) {
                 auto mixer_probe = srv->scoped_mixer_read();

@@ -407,6 +407,8 @@ class ResonanceServer : public Object {
 
     // 0 = convolution, 1 = parametric, 2 = hybrid, 3 = TAN
     int reflection_type = 0;
+    // Fyvem-Change: mixed-reflection-types. -1 = reflection_type.
+    int source_reflection_type_ = -1;
     float hybrid_reverb_transition_time = 1.0f;
     float hybrid_reverb_overlap_percent = 0.25f; // Fraction, 0-1
     // 0 = frequency-independent, 1 = frequency-dependent
@@ -879,8 +881,10 @@ class ResonanceServer : public Object {
     void _clear_all_param_caches();
     bool _is_batch_compatible_with_config(int32_t handle) const;
 
-    bool _uses_convolution_or_hybrid_or_tan() const;
-    bool _uses_parametric_or_hybrid() const;
+    static bool _uses_convolution_or_hybrid_or_tan(int type);
+    static bool _uses_parametric_or_hybrid(int type);
+    /// Fyvem-Change: mixed-reflection-types. True when the listener reverb or the per-source reflections use the type.
+    bool _any_reflection_type(bool (*uses)(int)) const { return uses(reflection_type) || uses(get_source_reflection_type()); }
     bool _is_reflection_type_compatible(int baked_type) const;
 
     IPLContext _ctx() const { return steam_audio_context_ ? steam_audio_context_->get_context() : nullptr; }
@@ -1175,6 +1179,18 @@ class ResonanceServer : public Object {
     void set_perspective_correction_factor(float p_factor);
     float get_perspective_correction_factor() const;
     int get_reflection_type() const { return reflection_type; }
+    /// Reflection type of per-source reflections (Fyvem-Change: mixed-reflection-types): source_reflection_type, or
+    /// reflection_type when it is not set. The listener reverb and the probe bake use reflection_type.
+    int get_source_reflection_type() const { return source_reflection_type_ < 0 ? reflection_type : source_reflection_type_; }
+    /// Reflection type of a simulation source: reflection_type for the listener reverb source, else the per-source type.
+    int get_reflection_type_of(int32_t handle) const {
+        return handle == get_listener_reverb_source_handle() ? reflection_type : get_source_reflection_type();
+    }
+    /// True when convolution reflections feed the shared reflection mixer.
+    bool uses_reflection_mixer() const {
+        const auto mixed = [](int t) { return t == resonance::kReflectionConvolution || t == resonance::kReflectionTan; };
+        return mixed(reflection_type) || mixed(get_source_reflection_type());
+    }
     int get_realtime_rays() const { return max_rays; }
     /// Applies scheduling and adaptive settings without a reinit.
     void patch_live_runtime_scheduling(const Dictionary& config);
@@ -1228,6 +1244,9 @@ class ResonanceServer : public Object {
     /// Sets the direct-path octave-band gains (dB at 125 Hz to 16 kHz, 8 floats per set_batch_players slot) of each
     /// batch-driven player. The voices move to them over 50 ms. Gains of 0 dB leave the direct path as it is.
     void update_batch_bands(const PackedFloat32Array& direct_db);
+    /// Linear direct gain at the listener of each set_batch_players slot (volume, distance attenuation, occlusion and
+    /// mid-band transmission), 0 for an empty or silent slot. For choosing the sources with per-source reflections.
+    PackedFloat32Array get_batch_direct_gains() const;
     void internal_release_batch_slot(int32_t index, const ResonancePlayer* player);
     bool is_listener_batch_driven() const { return listener_batch_driven_; }
     void set_listener_valid(bool valid);
