@@ -322,6 +322,10 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
             pb->submix_slot_.publish(batch_submix_);
             pb->submix_published_ = batch_submix_.serial;
         }
+        if (pb->band_published_ != batch_bands_.serial) {
+            pb->band_slot_.publish(batch_bands_);
+            pb->band_published_ = batch_bands_.serial;
+        }
         pb->update_parameters(voice);
     }
     last_pushed_playback_params_ = new_params;
@@ -402,4 +406,34 @@ void ResonancePlayer::set_submix(const PackedFloat32Array& p_effects, float p_ga
 void ResonanceStreamPlayback::_sync_submix() {
     if (submix_slot_.consume())
         submix_chain_.configure(submix_slot_.front(), static_cast<float>(current_sample_rate));
+}
+
+void ResonanceServer::update_batch_bands(const PackedFloat32Array& direct_db) {
+    ERR_FAIL_COND_MSG(static_cast<size_t>(direct_db.size()) != batch_players_.size() * resonance::kEqBands,
+                      "update_batch_bands: direct_db needs 8 floats per set_batch_players slot.");
+    const float* p = direct_db.ptr();
+    for (size_t i = 0; i < batch_players_.size(); ++i, p += resonance::kEqBands) {
+        ResonancePlayer* player = batch_players_[i];
+        if (player && player->is_batch_driven())
+            player->internal_set_direct_bands(p, static_cast<float>(get_sample_rate()));
+    }
+}
+
+void ResonancePlayer::internal_set_direct_bands(const float* p_decibels, float p_mix_rate) {
+    if (std::equal(batch_direct_target_.begin(), batch_direct_target_.end(), p_decibels))
+        return;
+    std::copy_n(p_decibels, resonance::kEqBands, batch_direct_target_.begin());
+    batch_bands_.direct = resonance::solve_band_filters(batch_direct_target_, p_mix_rate);
+    ++batch_bands_.serial;
+}
+
+void ResonancePlayer::set_indirect_bands(const PackedFloat32Array& p_decibels) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_indirect_bands: the player must be batch_driven.");
+    ERR_FAIL_COND_MSG(p_decibels.size() != resonance::kEqBands, "ResonancePlayer.set_indirect_bands: needs 8 floats.");
+    const ResonanceServer* srv = ResonanceServer::get_singleton();
+    ERR_FAIL_NULL(srv);
+    resonance::BandDecibels target{};
+    std::copy_n(p_decibels.ptr(), resonance::kEqBands, target.begin());
+    batch_bands_.indirect = resonance::solve_band_filters(target, static_cast<float>(srv->get_sample_rate()));
+    ++batch_bands_.serial;
 }

@@ -15,6 +15,7 @@
 #include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 
+#include "resonance_band_eq.h"
 #include "resonance_constants.h"
 #include "resonance_submix_chain.h"
 
@@ -142,6 +143,13 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     uint32_t submix_published_ = 0; // Main thread only.
     resonance::SubmixChain submix_chain_; // Audio thread only.
     void _sync_submix();
+
+    /// Octave-band gains of the voice (Fyvem-Change: speech-directivity). Published by the batch tick, consumed by the
+    /// audio thread.
+    resonance::LatestValueSlot<resonance::BandGains> band_slot_;
+    uint32_t band_published_ = 0; // Main thread only.
+    resonance::BandEq band_direct_eq_; // Audio thread only.
+    resonance::BandEq band_indirect_eq_; // Audio thread only.
 
     /// Extra retain on the active sim source: taken on main in update_parameters, released on handle change or cleanup.
     std::atomic<uintptr_t> retained_ipl_source_{0};
@@ -661,6 +669,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool batch_internal_stopped_ = false;
     uint64_t batch_play_serial_ = 0;
     resonance::SubmixParams batch_submix_{};
+    resonance::BandGains batch_bands_{};
+    resonance::BandDecibels batch_direct_target_{};
     ResonanceServer::SourceUpdateParams batch_last_update_{};
     /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.
     struct BatchSlot {
@@ -893,6 +903,11 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool is_batch_driven() const { return batch_driven_; }
     /// Audio Submix (FiveM): RadioFX chain before the spatial split, stereo gain after binaural. Batch-driven players only.
     void set_submix(const PackedFloat32Array& p_effects, float p_gain_left, float p_gain_right);
+    /// Octave-band gains (dB at 125 Hz to 16 kHz, 8 floats) on the input of reflections, reverb and pathing, after the
+    /// direct path has taken it. Batch-driven players only.
+    void set_indirect_bands(const PackedFloat32Array& p_decibels);
+    /// Called by ResonanceServer.update_batch_bands.
+    void internal_set_direct_bands(const float* p_decibels, float p_mix_rate);
     /// Hides AudioStreamPlayer3D::is_playing so a batch tick asks the engine once.
     bool is_playing() const { return batch_tick_active_ ? batch_playing_ : AudioStreamPlayer3D::is_playing(); }
     void internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta);

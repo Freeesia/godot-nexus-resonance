@@ -1225,6 +1225,9 @@ class ResonanceServer : public Object {
     /// slot: basis columns x, y, z, origin, then linear volume. After the first call ResonanceRuntime no longer pushes the
     /// listener.
     void update_batch(const Transform3D& listener, const PackedFloat32Array& sources, double delta);
+    /// Sets the direct-path octave-band gains (dB at 125 Hz to 16 kHz, 8 floats per set_batch_players slot) of each
+    /// batch-driven player. The voices move to them over 50 ms. Gains of 0 dB leave the direct path as it is.
+    void update_batch_bands(const PackedFloat32Array& direct_db);
     void internal_release_batch_slot(int32_t index, const ResonancePlayer* player);
     bool is_listener_batch_driven() const { return listener_batch_driven_; }
     void set_listener_valid(bool valid);
