@@ -1056,6 +1056,7 @@ int32_t ResonanceStreamPlayback::_mix_passthrough_pre_steam(AudioFrame* buffer, 
         buffer[i].right = src[i].y * v * g_am;
     }
     // Fyvem-Change: submix-effects.
+    _sync_submix();
     if (submix_chain_.needs_gain())
         submix_chain_.apply_gain(&buffer[0].left, &buffer[0].right, samples_read, 2);
     if (samples_read < frames) {
