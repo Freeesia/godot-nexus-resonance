@@ -32,7 +32,8 @@ struct SubmixParams {
     /// Bumped on every change, so a consumer can tell a new value from the one it holds.
     uint32_t serial = 0;
 
-    /// Main thread. Returns false when the array is not a whole number of effects or holds more than kMaxEffects.
+    /// Main thread. Returns false, keeping the previous setting, when the array is not a whole number of effects, holds more
+    /// than kMaxEffects or has a non-finite value.
     bool set(const godot::PackedFloat32Array& packed, float left, float right);
 };
 

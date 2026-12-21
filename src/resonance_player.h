@@ -906,8 +906,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool is_batch_driven() const { return batch_driven_; }
     /// Audio Submix (FiveM): RadioFX chain before the spatial split, stereo gain after binaural. Batch-driven players only.
     void set_submix(const PackedFloat32Array& p_effects, float p_gain_left, float p_gain_right);
-    /// Octave-band gains (dB at 125 Hz to 16 kHz, 8 floats) on the input of reflections, reverb and pathing, after the
-    /// direct path has taken it. Batch-driven players only.
+    /// Octave-band gains (dB at 125 Hz to 16 kHz, 8 floats) on the input of reflections and pathing, after the direct
+    /// path has taken it. The shared reverb send is still the final mix, after the direct gains. Batch-driven players only.
     void set_indirect_bands(const PackedFloat32Array& p_decibels);
     /// Called by ResonanceServer.update_batch_bands.
     void internal_set_direct_bands(const float* p_decibels, float p_mix_rate);

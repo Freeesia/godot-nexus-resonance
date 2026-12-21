@@ -134,9 +134,13 @@ void BandEq::process(float* const* channels, int channel_count, int frames, cons
     }
     if (!active) {
         // A cascade that came back to 0 dB starts again from rest, so its old memory cannot click later.
-        state_ = {};
+        if (filtering_) {
+            state_ = {};
+            filtering_ = false;
+        }
         return;
     }
+    filtering_ = true;
     // Sample-outer, band-inner: the eight recurrences are independent, so the CPU overlaps them.
     const int count = std::min(channel_count, kMaxChannels);
     for (int ch = 0; ch < count; ++ch) {

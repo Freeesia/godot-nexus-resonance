@@ -60,6 +60,7 @@ void ResonancePlayer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_show_directivity_gizmo"), &ResonancePlayer::get_show_directivity_gizmo);
     ClassDB::bind_method(D_METHOD("set_batch_driven", "p_enable"), &ResonancePlayer::set_batch_driven);
     ClassDB::bind_method(D_METHOD("is_batch_driven"), &ResonancePlayer::is_batch_driven);
+    // Fyvem-Change: submix-effects.
     ClassDB::bind_method(D_METHOD("set_submix", "effects", "gain_left", "gain_right"), &ResonancePlayer::set_submix);
     ClassDB::bind_method(D_METHOD("set_indirect_bands", "decibels"), &ResonancePlayer::set_indirect_bands);
     ClassDB::bind_method(D_METHOD("set_source_reflections", "enabled"), &ResonancePlayer::set_source_reflections);
