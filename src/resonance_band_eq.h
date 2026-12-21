@@ -42,6 +42,8 @@ class BandEq {
     std::array<Section, kEqBands> sections_{};
     /// Transposed direct form II memory, [channel][band][z1, z2].
     std::array<std::array<std::array<float, 2>, kEqBands>, kMaxChannels> state_{};
+    /// True while state_ may hold memory, so an unused cascade does not clear it every block.
+    bool filtering_ = false;
 };
 
 } // namespace resonance

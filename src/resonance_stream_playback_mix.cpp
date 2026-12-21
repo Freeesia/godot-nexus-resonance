@@ -544,7 +544,7 @@ void ResonanceStreamPlayback::_process_steam_audio_block() {
             params_current.direct_effect_hrtf_bilinear, params_current.spatial_blend, listener_cs,
             ResonanceUtils::to_ipl_vector3(params_current.source_position));
         // Fyvem-Change: speech-directivity. Direct gains on the direct output only; fixed indirect gains on the input
-        // that reflections, reverb and pathing read below.
+        // that reflections and pathing read below. The shared reverb send is still the final mix (fixed by reverb-send).
         band_slot_.consume();
         const resonance::BandGains& bands = band_slot_.front();
         const float rate = static_cast<float>(current_sample_rate);
