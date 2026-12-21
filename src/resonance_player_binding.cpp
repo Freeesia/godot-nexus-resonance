@@ -24,12 +24,11 @@ void ResonanceReverbStream::_bind_methods() {
 }
 
 void ResonancePlayer::_bind_methods() {
-    ClassDB::bind_method(D_METHOD("set_stream", "stream"), &ResonancePlayer::set_stream);
-    ClassDB::bind_method(D_METHOD("get_stream"), &ResonancePlayer::get_stream);
+    ClassDB::bind_method(D_METHOD("set_resonance_stream", "stream"), &ResonancePlayer::set_stream);
+    ClassDB::bind_method(D_METHOD("get_resonance_stream"), &ResonancePlayer::get_stream);
     ClassDB::bind_method(D_METHOD("get_inner_stream"), &ResonancePlayer::get_inner_stream);
     ClassDB::bind_method(D_METHOD("get_inner_stream_playback"), &ResonancePlayer::get_inner_stream_playback);
-    ClassDB::bind_method(D_METHOD("play", "from_position"), &ResonancePlayer::play, DEFVAL(0.0f));
-    ClassDB::bind_method(D_METHOD("stop"), &ResonancePlayer::stop);
+    ClassDB::bind_method(D_METHOD("stop_stream"), &ResonancePlayer::stop);
     ClassDB::bind_method(D_METHOD("play_stream", "from_position"), &ResonancePlayer::play_stream, DEFVAL(0.0));
     ClassDB::bind_method(D_METHOD("play_animation_audio_clip", "stream", "from_position"), &ResonancePlayer::play_animation_audio_clip,
                          DEFVAL(0.0f));
@@ -59,6 +58,8 @@ void ResonancePlayer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_convert_anim_audio_runtime"), &ResonancePlayer::get_convert_anim_audio_runtime);
     ClassDB::bind_method(D_METHOD("set_show_directivity_gizmo", "p_enable"), &ResonancePlayer::set_show_directivity_gizmo);
     ClassDB::bind_method(D_METHOD("get_show_directivity_gizmo"), &ResonancePlayer::get_show_directivity_gizmo);
+    ClassDB::bind_method(D_METHOD("set_batch_driven", "p_enable"), &ResonancePlayer::set_batch_driven);
+    ClassDB::bind_method(D_METHOD("is_batch_driven"), &ResonancePlayer::is_batch_driven);
     ClassDB::bind_method(D_METHOD("_on_player_config_changed_refresh_gizmo"), &ResonancePlayer::_on_player_config_changed_refresh_gizmo);
     ClassDB::bind_method(D_METHOD("set_inputs", "flags"), &ResonancePlayer::set_inputs, DEFVAL(-1));
     ClassDB::bind_method(D_METHOD("get_outputs"), &ResonancePlayer::get_outputs);
@@ -70,6 +71,7 @@ void ResonancePlayer::_bind_methods() {
     ADD_PROPERTY(PropertyInfo(Variant::NODE_PATH, "pathing_probe_volume", PROPERTY_HINT_NODE_PATH_VALID_TYPES, "ResonanceProbeVolume"), "set_pathing_probe_volume", "get_pathing_probe_volume");
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_exclude_colliders"), "set_auto_exclude_colliders", "get_auto_exclude_colliders");
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "convert_anim_audio_runtime"), "set_convert_anim_audio_runtime", "get_convert_anim_audio_runtime");
+    ADD_PROPERTY(PropertyInfo(Variant::BOOL, "batch_driven"), "set_batch_driven", "is_batch_driven");
     ADD_GROUP("Debug", "");
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "exclude_from_debug"), "set_exclude_from_debug", "get_exclude_from_debug");
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "show_directivity_gizmo"), "set_show_directivity_gizmo", "get_show_directivity_gizmo");
@@ -77,5 +79,4 @@ void ResonancePlayer::_bind_methods() {
     BIND_ENUM_CONSTANT(ATTENUATION_INVERSE);
     BIND_ENUM_CONSTANT(ATTENUATION_LINEAR);
     BIND_ENUM_CONSTANT(ATTENUATION_CUSTOM_CURVE);
-    BIND_ENUM_CONSTANT(ATTENUATION_DISABLED);
 }

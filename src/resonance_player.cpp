@@ -426,7 +426,7 @@ void ResonancePlayer::_apply_process_mode_for_tracer() {
     ResonanceServer* server = ResonanceServer::get_singleton();
     const bool custom = server && server->is_initialized() && server->uses_custom_ray_tracer();
     player_sync_uses_physics_ = custom;
-    set_physics_process(custom);
+    set_physics_process(custom && !batch_driven_);
 }
 
 void ResonancePlayer::_ready() {
@@ -440,7 +440,7 @@ void ResonancePlayer::_ready() {
             play();
         return;
     }
-    set_process(true);
+    set_process(!batch_driven_);
     add_to_group("resonance_player");
     debug_drawer.initialize(this);
     directivity_drawer_.initialize(this);
@@ -465,6 +465,8 @@ void ResonancePlayer::_publish_playing_for_audio() {
 }
 
 void ResonancePlayer::_refresh_effective_volume_cache() {
+    if (batch_driven_)
+        return;
     const float lin = resonance::effective_asp3d_volume_linear(get_volume_db(), get_max_db());
     cached_effective_volume_linear_.store(lin, std::memory_order_relaxed);
 }
@@ -749,6 +751,8 @@ void ResonancePlayer::_sync_physics_ray_auto_exclude_rids() {
 }
 
 void ResonancePlayer::_ensure_listener_pose_synced_for_playback(ResonanceServer* srv) {
+    if (batch_driven_)
+        return;
     if (!resonance::playback_should_sync_viewport_listener_before_attenuation(srv && srv->is_initialized()))
         return;
     Viewport* vp = get_viewport();
@@ -771,7 +775,7 @@ void ResonancePlayer::_sync_playback_simulation_frame(double delta, ResonanceSer
         _sync_reverb_send_child(srv);
     const bool coeff_smooth_active = (config_cache_.playback_coeff_smoothing_time > 0.0f) &&
                                      ((config_cache_.occlusion_input == 0) || (config_cache_.transmission_input == 0));
-    const bool lod_gate_open = _playback_lod_should_apply_playback_params(delta, show_debug_hud, get_global_position());
+    const bool lod_gate_open = _playback_lod_should_apply_playback_params(delta, show_debug_hud, _source_position());
     const bool virtual_state_changed = _update_voice_virtual_state(srv, delta);
     const bool apply_playback =
         resonance::playback_should_apply_full_params(lod_gate_open, coeff_smooth_active, virtual_state_changed);
@@ -967,7 +971,7 @@ int32_t ResonancePlayer::_create_simulation_source(ResonanceServer* srv) {
         return -1;
     const float eff_radius = _config_float("source_radius", 1.0f);
     const int pathing_override = _config_int("pathing_enabled_override", -1);
-    return srv->create_source_handle(get_global_position(), eff_radius, get_path(), pathing_override);
+    return srv->create_source_handle(_source_position(), eff_radius, get_path(), pathing_override);
 }
 
 bool ResonancePlayer::_source_simulation_wanted() const {
@@ -1864,7 +1868,7 @@ void ResonancePlayer::set_player_config(const Ref<Resource>& p_config) {
         logical_stream_.unref();
         AudioStreamPlayer3D::set_stream(logical);
     } else if (player_config.is_valid()) {
-        set_process(true);
+        set_process(!batch_driven_);
         _apply_steam_mode_asp3d_guards();
         _refresh_effective_volume_cache();
         call_deferred("_deferred_try_ensure_source_after_config");

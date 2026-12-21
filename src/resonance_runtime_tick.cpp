@@ -121,7 +121,7 @@ void ResonanceRuntime::apply_resonance_viewport_to_server(Viewport* vp, bool use
     }
 
     Camera3D* cam = vp->get_camera_3d();
-    if (cam && is_inside_tree()) {
+    if (cam && is_inside_tree() && !srv->is_listener_batch_driven()) {
         if (listener_nodes.is_empty()) {
             if (!vp_sync_cache_valid || vp_sync_last_had_listener_nodes || camera_listener_xform_changed(cam)) {
                 const Transform3D gt = cam->get_global_transform();

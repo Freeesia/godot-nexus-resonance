@@ -310,7 +310,7 @@ bool ResonancePlayer::_steam_sim_distance_attenuation_enabled(const ConfigCache&
     return resonance::sim_direct_distance_attenuation_flag(c.distance_attenuation, c.attenuation_mode);
 }
 void ResonancePlayer::_ensure_config_valid() {
-    if (config_cache_frame_countdown <= 0 || !config_cache_valid_) {
+    if (!config_cache_valid_ || (!batch_driven_ && config_cache_frame_countdown <= 0)) {
         _refresh_config_cache();
         _sync_bus_routing_with_config();
         config_cache_frame_countdown = kConfigCacheRefreshInterval;
@@ -324,13 +324,13 @@ void ResonancePlayer::_ensure_config_and_apply_source(int32_t pathing_batch) {
 
 ResonanceServer::SourceUpdateParams ResonancePlayer::_build_source_update_params(ResonanceServer* srv, int32_t pathing_batch) const {
     const ConfigCache& c = config_cache_;
-    Transform3D gt = get_global_transform();
+    Transform3D gt = _source_transform();
     const Vector3 forward = -gt.basis.get_column(2);
     const Vector3 up = gt.basis.get_column(1);
     const int baked_var = resonance::player_reflections_baked_data_variation(c.reflections_type);
 
     // Static Source: this player's pose. Static Listener: active listener pose.
-    Vector3 baked_center = get_global_position();
+    Vector3 baked_center = _source_position();
     if (baked_var == 2) {
         if (srv && srv->is_initialized())
             baked_center = resonance::listener_origin_godot(srv->get_current_listener_coords());
@@ -342,7 +342,7 @@ ResonanceServer::SourceUpdateParams ResonancePlayer::_build_source_update_params
                                                                             : (c.find_alternate_paths_override != 0);
 
     ResonanceServer::SourceUpdateParams params;
-    params.position = get_global_position();
+    params.position = _source_position();
     params.radius = c.source_radius;
     params.source_forward = forward;
     params.source_up = up;
@@ -545,14 +545,14 @@ void ResonancePlayer::_compute_attenuation(float dist, const OcclusionData& occ_
 
 Vector3 ResonancePlayer::_apply_perspective_correction(Vector3 listener_pos, Viewport* vp, bool apply_perspective, float perspective_factor_val) {
     if (!apply_perspective || !vp || !vp->get_camera_3d())
-        return get_global_position();
+        return _source_position();
     Camera3D* cam = vp->get_camera_3d();
     Transform3D view_xform = cam->get_global_transform().affine_inverse();
-    Vector3 view_pos = view_xform.xform(get_global_position());
+    Vector3 view_pos = view_xform.xform(_source_position());
     Projection proj = cam->get_camera_projection();
     Vector4 clip = proj.xform(Vector4(view_pos.x, view_pos.y, view_pos.z, 1.0f));
     if (clip.w <= 0.01f)
-        return get_global_position();
+        return _source_position();
     float ndc_x = clip.x / clip.w;
     float ndc_y = clip.y / clip.w;
     ndc_x = CLAMP(ndc_x, -1.0f, 1.0f);
@@ -563,7 +563,7 @@ Vector3 ResonancePlayer::_apply_perspective_correction(Vector3 listener_pos, Vie
     Vector3 dir_view(sx, sy, -1.0f);
     float len_sq = dir_view.length_squared();
     if (len_sq <= resonance::kDegenerateVectorEpsilon)
-        return get_global_position();
+        return _source_position();
     dir_view = dir_view / std::sqrt(len_sq);
     Vector3 dir_world = cam->get_global_transform().basis.xform(dir_view);
     return listener_pos + dir_world;
@@ -693,7 +693,7 @@ void ResonancePlayer::_apply_playback_params_from_simulation(ResonanceServer* sr
     _compute_listener_data(srv, listener_pos, listener_orient);
 
     OcclusionData occ_data = srv->get_source_occlusion_data(source_handle);
-    float dist = get_global_position().distance_to(listener_pos);
+    float dist = _source_position().distance_to(listener_pos);
     float attenuation;
     _compute_attenuation(dist, occ_data, attenuation);
 
@@ -737,7 +737,7 @@ void ResonancePlayer::_apply_playback_params_from_simulation(ResonanceServer* sr
     last_pushed_playback_params_valid_ = true;
 
     if (opt_debug_out) {
-        opt_debug_out->source_pos = get_global_position();
+        opt_debug_out->source_pos = _source_position();
         opt_debug_out->listener_pos = listener_pos;
         opt_debug_out->occlusion = occ_val;
         opt_debug_out->transmission[0] = tx_low;
@@ -764,7 +764,7 @@ bool ResonancePlayer::_update_voice_virtual_state(ResonanceServer* srv, double d
     Vector3 listener_pos;
     IPLCoordinateSpace3 listener_orient;
     _compute_listener_data(srv, listener_pos, listener_orient);
-    const float distance = get_global_position().distance_to(listener_pos);
+    const float distance = _source_position().distance_to(listener_pos);
     float attenuation = 1.0f;
     _compute_attenuation(distance, srv->get_source_occlusion_data(source_handle), attenuation);
 
@@ -823,7 +823,7 @@ void ResonancePlayer::_apply_playback_coeff_refresh_from_simulation(ResonanceSer
         Vector3 listener_pos;
         IPLCoordinateSpace3 listener_orient;
         _compute_listener_data(srv, listener_pos, listener_orient);
-        float dist = get_global_position().distance_to(listener_pos);
+        float dist = _source_position().distance_to(listener_pos);
         float attenuation = 1.0f;
         _compute_attenuation(dist, occ_data, attenuation);
         bool apply_perspective = (c.perspective_override == 1) || (c.perspective_override == -1 && srv->is_perspective_correction_enabled());

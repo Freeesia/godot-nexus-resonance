@@ -1,0 +1,133 @@
+# Fyvem: Windows x86_64 and Linux x86_64 builds. A <upstream>-fyvem.<n> tag (no leading v) publishes the addon zip as a release.
+name: Fyvem build
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['*-fyvem.*']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-22.04
+            platform: linux
+            python: python3
+            phonon: linux-x64/libphonon.so
+          - name: Windows x86_64
+            os: windows-2022
+            platform: windows
+            python: python
+            phonon: windows-x64/phonon.dll
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install SCons
+        run: ${{ matrix.python }} -m pip install scons
+
+      - name: Cache Steam Audio SDK
+        id: steamaudio
+        uses: actions/cache@v5
+        with:
+          path: src/lib/steamaudio
+          key: steamaudio-${{ hashFiles('scripts/install_steam_audio.py') }}
+
+      # The upstream script needs unzip, which the Windows runner lacks.
+      - name: Install Steam Audio SDK
+        if: steps.steamaudio.outputs.cache-hit != 'true'
+        run: |
+          version=$(${{ matrix.python }} -c "import re; print(re.search(r'STEAM_AUDIO_VERSION\\s*=\\s*\"(.+?)\"', open('scripts/install_steam_audio.py').read()).group(1))")
+          curl -fsSL -o steamaudio.zip "https://github.com/ValveSoftware/steam-audio/releases/download/v${version}/steamaudio_${version}.zip"
+          ${{ matrix.python }} -m zipfile -e steamaudio.zip src/lib/
+          rm steamaudio.zip
+          if [ -d "src/lib/steamaudio_${version}" ]; then mv "src/lib/steamaudio_${version}" src/lib/steamaudio; fi
+          test -d src/lib/steamaudio/lib
+
+      - name: Copy Steam Audio runtime library
+        run: |
+          mkdir -p addons/nexus_resonance/bin/${{ matrix.platform }}
+          cp src/lib/steamaudio/lib/${{ matrix.phonon }} addons/nexus_resonance/bin/${{ matrix.platform }}/
+
+      - name: Cache SCons build
+        uses: actions/cache@v5
+        with:
+          path: .scons-cache
+          key: fyvem-scons-${{ matrix.platform }}-${{ hashFiles('src/lib/godot-cpp/SConstruct', 'SConstruct') }}-${{ github.sha }}
+          restore-keys: fyvem-scons-${{ matrix.platform }}-
+
+      - name: Build
+        env:
+          SCONS_CACHE: ${{ github.workspace }}/.scons-cache
+        run: scons platform=${{ matrix.platform }} target=template_release build_tests=0 -j4
+
+      - name: Remove MSVC link outputs
+        if: matrix.platform == 'windows'
+        run: rm -f addons/nexus_resonance/bin/windows/*.exp addons/nexus_resonance/bin/windows/*.lib
+
+      - name: Upload Steam Audio notice
+        if: matrix.platform == 'linux'
+        uses: actions/upload-artifact@v5
+        with:
+          name: steamaudio-notice
+          path: src/lib/steamaudio/THIRDPARTY.md
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: bin-${{ matrix.platform }}
+          path: addons/nexus_resonance/bin/${{ matrix.platform }}/
+
+  package:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          path: artifacts
+
+      - name: Create addon zip
+        run: |
+          for p in linux windows; do
+            mkdir -p addons/nexus_resonance/bin/$p
+            cp artifacts/bin-$p/* addons/nexus_resonance/bin/$p/
+          done
+          cp FYVEM_CHANGES.md addons/nexus_resonance/
+          cp artifacts/steamaudio-notice/THIRDPARTY.md addons/nexus_resonance/STEAMAUDIO_THIRDPARTY.md
+          name=nexus_resonance-${GITHUB_REF_NAME//\//-}.zip
+          zip -r "$name" addons/nexus_resonance
+          sha256sum "$name" | tee "$name.sha256"
+          echo "ZIP=$name" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: addon
+          path: ${{ env.ZIP }}*
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --title "$GITHUB_REF_NAME" --notes "FYVEM_CHANGES.md の変更を加えた Nexus Resonance。Windows x86_64・Linux x86_64。"

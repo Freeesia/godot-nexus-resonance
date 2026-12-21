@@ -30,8 +30,6 @@ func _export_begin(
 		"Windows":
 			for dll_path in [
 				"res://addons/nexus_resonance/bin/windows/phonon.dll",
-				"res://addons/nexus_resonance/bin/windows/GPUUtilities.dll",
-				"res://addons/nexus_resonance/bin/windows/TrueAudioNext.dll",
 			]:
 				_add_if_exists(dll_path, PackedStringArray())
 		"Linux":
