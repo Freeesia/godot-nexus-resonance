@@ -938,8 +938,7 @@ class ResonanceServer : public Object {
     }
     /// Audio thread safe. True while a ResonanceListener applies reverb to the reverb bus.
     bool is_listener_reverb_enabled() const { return listener_reverb_enabled_.load(std::memory_order_acquire); }
-    /// Main thread. reverb_type is kListenerReverbRealtime or kListenerReverbBaked. Bound for callers of update_batch
-    /// (Fyvem-Change: batch-source-update), as ResonanceListener no longer pushes the listener after its first call.
+    /// Main thread. reverb_type is kListenerReverbRealtime or kListenerReverbBaked.
     void set_listener_reverb(bool enabled, int reverb_type);
     /// Keeps the listener reverb source alive for iplFMODSetReverbSource.
     void ensure_fmod_reverb_source();

@@ -77,6 +77,7 @@ Vector3 ResonancePlayer::_source_position() const {
 
 void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta) {
     batch_pose_ = p_pose;
+    batch_direct_gain_ = 0.0f;
     cached_effective_volume_linear_.store(std::max(p_volume_linear, 0.0f), std::memory_order_relaxed);
     if (!player_config.is_valid()) {
         playing_for_audio_.store(AudioStreamPlayer3D::is_playing(), std::memory_order_release);
@@ -138,6 +139,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             _ensure_config_valid();
             if (batch_source_reflections_ >= 0)
                 config_cache_.reflections_enabled = batch_source_reflections_;
+            batch_direct_gain_ = _batch_direct_gain(srv);
             if (source_handle != batch_source_handle_ || batch_voices_ != batch_bound_voices_) {
                 _ensure_voice_sources(srv);
                 _setup_attenuation(srv);
@@ -218,6 +220,25 @@ void ResonancePlayer::_batch_send_source_update(ResonanceServer* srv) {
     source_simulation_active_pushed_ = params.simulation_active;
     batch_last_update_ = params;
     batch_update_sent_ = true;
+}
+
+// The direct gain terms of _batch_apply_playback_params, read every tick without its LOD gate and smoothing. Before the
+// first occlusion result the source counts as unoccluded (the occlusion cache default).
+float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
+    Vector3 listener_pos;
+    IPLCoordinateSpace3 listener_orient;
+    _compute_listener_data(srv, listener_pos, listener_orient);
+    const OcclusionData occ_data = srv->get_source_occlusion_data(source_handle);
+    float attenuation;
+    _compute_attenuation(batch_pose_.origin.distance_to(listener_pos), occ_data, attenuation);
+    const ConfigCache& c = config_cache_;
+    float occ = (c.occlusion_input == 1) ? CLAMP(c.occlusion_value, 0.0f, 1.0f) : occ_data.occlusion;
+    if (c.occlusion_input == 0 && !c.simulation_occlusion_enabled)
+        occ = 1.0f;
+    float tx_mid = (c.transmission_input == 1) ? CLAMP(c.transmission_mid, 0.0f, 1.0f) : occ_data.transmission[1];
+    if (c.transmission_input == 0 && !c.simulation_transmission_enabled)
+        tx_mid = 1.0f;
+    return cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation * (occ + (1.0f - occ) * tx_mid);
 }
 
 // Copy of ResonancePlayer::_sync_playback_simulation_frame with show_debug_hud false (upstream v1.2.0, 8e5a75c). The caller
@@ -314,8 +335,6 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     // Per-source reflections carry their own tail, so the source leaves the shared listener reverb.
     if (batch_source_reflections_ == 1)
         new_params.reverb_send = false;
-    batch_direct_gain_ = cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation *
-                         (occ_val + (1.0f - occ_val) * tx_mid);
 
     const bool initialized = srv->is_initialized();
     for (ResonanceStreamPlayback* pb : batch_bound_voices_) {

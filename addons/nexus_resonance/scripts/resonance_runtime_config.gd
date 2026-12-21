@@ -101,7 +101,6 @@ var source_reflection_type: int:
 	set(v):
 		if _source_reflection_type != v:
 			_source_reflection_type = v
-			notify_property_list_changed()
 			_notify_runtime_config_property_changed(&"source_reflection_type")
 var _ambisonic_order: int = 1
 ## Realtime Ambisonic Order for reverb playback (convolution channels, mixer/decode, pathing order)
@@ -365,7 +364,7 @@ func _validate_property(property: Dictionary) -> void:
 		# The inspector shows realtime_ambisonic_order; this alias is only stored.
 		property["usage"] = PROPERTY_USAGE_STORAGE
 	elif property.name in ["hybrid_reverb_transition_time", "hybrid_reverb_overlap_percent"]:
-		if reflection_type != Constants.REFLECTION_TYPE_HYBRID and source_reflection_type != Constants.REFLECTION_TYPE_HYBRID:
+		if reflection_type != Constants.REFLECTION_TYPE_HYBRID:
 			property["usage"] = property["usage"] | PROPERTY_USAGE_READ_ONLY
 	elif property.name in ["opencl_device_type", "opencl_device_index"]:
 		if scene_type != 2 and reflection_type != Constants.REFLECTION_TYPE_TAN:
