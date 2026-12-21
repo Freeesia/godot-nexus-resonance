@@ -42,7 +42,7 @@ void ResonanceSubmixEffect::set_submix(const PackedFloat32Array& effects, float 
     if (!params_.set(effects, gain_left, gain_right)) {
         UtilityFunctions::push_error("ResonanceSubmixEffect.set_submix: effects must be up to ",
                                      resonance::SubmixParams::kMaxEffects, " groups of ",
-                                     resonance::SubmixParams::kPackedStride, " floats.");
+                                     resonance::SubmixParams::kPackedStride, " floats, all values finite.");
         return;
     }
     serial_.store(params_.serial, std::memory_order_release);

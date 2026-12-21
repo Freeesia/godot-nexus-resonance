@@ -6,7 +6,7 @@
 namespace resonance {
 
 namespace {
-constexpr float kPi = 3.14159265358979f;
+constexpr double kTwoPi = 6.283185307179586;
 constexpr float kButterworthQ = 0.70710678f;
 
 float clamp_freq(float freq, float rate) { return std::clamp(freq, 10.0f, rate * 0.45f); }
@@ -16,8 +16,11 @@ bool SubmixParams::set(const godot::PackedFloat32Array& packed, float left, floa
     const int64_t size = packed.size();
     if (size % kPackedStride != 0 || size / kPackedStride > kMaxEffects)
         return false;
-    effect_count = static_cast<int32_t>(size / kPackedStride);
+    // A non-finite value would stay in the filter states for good, so the whole setting is refused.
     const float* p = packed.ptr();
+    if (!std::all_of(p, p + size, [](float v) { return std::isfinite(v); }) || !std::isfinite(left) || !std::isfinite(right))
+        return false;
+    effect_count = static_cast<int32_t>(size / kPackedStride);
     for (int i = 0; i < effect_count; ++i, p += kPackedStride)
         effects[i] = {p[0], p[1], p[2], p[3], p[4], p[5], p[6]};
     gain_left = left;
@@ -28,7 +31,7 @@ bool SubmixParams::set(const godot::PackedFloat32Array& packed, float left, floa
 
 // RBJ Audio EQ Cookbook, Q = 1/sqrt(2).
 void SubmixChain::Biquad::set_highpass(float freq, float rate) {
-    const float w = 2.0f * kPi * clamp_freq(freq, rate) / rate;
+    const float w = static_cast<float>(kTwoPi) * clamp_freq(freq, rate) / rate;
     const float alpha = std::sin(w) / (2.0f * kButterworthQ);
     const float cw = std::cos(w);
     const float a0 = 1.0f + alpha;
@@ -40,7 +43,7 @@ void SubmixChain::Biquad::set_highpass(float freq, float rate) {
 }
 
 void SubmixChain::Biquad::set_lowpass(float freq, float rate) {
-    const float w = 2.0f * kPi * clamp_freq(freq, rate) / rate;
+    const float w = static_cast<float>(kTwoPi) * clamp_freq(freq, rate) / rate;
     const float alpha = std::sin(w) / (2.0f * kButterworthQ);
     const float cw = std::cos(w);
     const float a0 = 1.0f + alpha;
@@ -74,7 +77,7 @@ void SubmixChain::process_effects(float* left, float* right, int frames, int str
         const bool distort = fx.fudge > 0.0f;
         const float drive = 1.0f + fx.fudge;
         const float mix = std::clamp(fx.rm_mix, 0.0f, 1.0f);
-        const double step = 2.0 * 3.141592653589793 * static_cast<double>(fx.rm_mod_freq) / mix_rate_;
+        const double step = kTwoPi * static_cast<double>(fx.rm_mod_freq) / mix_rate_;
         float* ch[2] = {left, right};
         double phase = st.phase;
         for (int i = 0; i < frames; ++i) {
@@ -89,7 +92,7 @@ void SubmixChain::process_effects(float* left, float* right, int frames, int str
                 s = st.out_lp.process(st.out_hp.process(x, c), c);
             }
         }
-        st.phase = std::fmod(phase, 2.0 * 3.141592653589793);
+        st.phase = std::fmod(phase, kTwoPi);
     }
 }
 
