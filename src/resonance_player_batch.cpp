@@ -109,9 +109,15 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
         set_physics_process_internal(false);
         batch_internal_stopped_ = true;
     }
+    // The voice settings are published every tick, before the spatial output is ready and between LOD updates too.
     for (ResonanceStreamPlayback* pb : batch_voices_) {
-        if (pb)
-            pb->resolve_stale_steam_context_on_main();
+        if (!pb)
+            continue;
+        pb->resolve_stale_steam_context_on_main();
+        if (pb->submix_published_ != batch_submix_.serial) {
+            pb->submix_slot_.publish(batch_submix_);
+            pb->submix_published_ = batch_submix_.serial;
+        }
     }
 
     if (batch_playing_ && _batch_finish_or_drain(srv, p_delta)) {
@@ -387,4 +393,15 @@ void ResonanceServer::update_batch(const Transform3D& listener, const PackedFloa
         const Basis basis(Vector3(p[0], p[1], p[2]), Vector3(p[3], p[4], p[5]), Vector3(p[6], p[7], p[8]));
         player->internal_batch_tick(this, Transform3D(basis, Vector3(p[9], p[10], p[11])), p[12], delta);
     }
+}
+
+void ResonancePlayer::set_submix(const PackedFloat32Array& p_effects, float p_gain_left, float p_gain_right) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_submix: the player must be batch_driven.");
+    ERR_FAIL_COND_MSG(!batch_submix_.set(p_effects, p_gain_left, p_gain_right),
+                      "ResonancePlayer.set_submix: effects must be up to 8 groups of 7 floats, all values finite.");
+}
+
+void ResonanceStreamPlayback::_sync_submix() {
+    if (submix_slot_.consume())
+        submix_chain_.configure(submix_slot_.front(), static_cast<float>(current_sample_rate));
 }

@@ -309,6 +309,18 @@ void ResonanceStreamPlayback::_write_output_rings_folded() {
 }
 
 void ResonanceStreamPlayback::_write_output_block(const float* left, const float* right) {
+    // Fyvem-Change: submix-effects. The Audio Submix output gain, after binaural and the fold to stereo.
+    if (submix_chain_.needs_gain()) {
+        float* gained_l = temp_process_buffer_l.data();
+        float* gained_r = temp_process_buffer_r.data();
+        if (left != gained_l)
+            memmove(gained_l, left, frame_size_ * sizeof(float));
+        if (right != gained_r)
+            memmove(gained_r, right, frame_size_ * sizeof(float));
+        submix_chain_.apply_gain(gained_l, gained_r, frame_size_, 1);
+        left = gained_l;
+        right = gained_r;
+    }
     output_ring_l.write(left, frame_size_);
     output_ring_r.write(right, frame_size_);
     if (!params_current.reverb_send) {
@@ -1036,6 +1048,10 @@ int32_t ResonanceStreamPlayback::_mix_passthrough_pre_steam(AudioFrame* buffer, 
         buffer[i].left = src[i].x * v * g_am;
         buffer[i].right = src[i].y * v * g_am;
     }
+    // Fyvem-Change: submix-effects.
+    _sync_submix();
+    if (submix_chain_.needs_gain())
+        submix_chain_.apply_gain(&buffer[0].left, &buffer[0].right, samples_read, 2);
     if (samples_read < frames) {
         const int pad_n = frames - samples_read;
         if (eos_pt) {
@@ -1378,6 +1394,13 @@ int32_t ResonanceStreamPlayback::_mix(AudioFrame* buffer, float rate_scale, int3
         int32_t cur_max = instrumentation_mix_frames_max.load(std::memory_order_relaxed);
         if (samples_read > cur_max)
             instrumentation_mix_frames_max.store(samples_read, std::memory_order_relaxed);
+    }
+
+    // Fyvem-Change: submix-effects. The Audio Submix effects, before the split into direct, reflections and pathing.
+    _sync_submix();
+    if (submix_chain_.has_effects() && samples_read > 0) {
+        Vector2* decoded = mixed_frames.ptrw();
+        submix_chain_.process_effects(&decoded[0].x, &decoded[0].y, samples_read, 2);
     }
 
     if (samples_read == 0)

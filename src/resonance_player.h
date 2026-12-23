@@ -16,6 +16,7 @@
 #include <godot_cpp/variant/vector2.hpp>
 
 #include "resonance_constants.h"
+#include "resonance_submix_chain.h"
 
 #include <array>
 #include <atomic>
@@ -135,6 +136,12 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     /// Set by the audio thread when the IPL context changed; main fixes it in resolve_stale_steam_context_on_main().
     std::atomic<bool> steam_context_stale_{false};
     int current_sample_rate = 44100;
+
+    /// Audio Submix of the voice (Fyvem-Change: submix-effects). Published by the batch tick, consumed by the audio thread.
+    resonance::LatestValueSlot<resonance::SubmixParams> submix_slot_;
+    uint32_t submix_published_ = 0; // Main thread only.
+    resonance::SubmixChain submix_chain_; // Audio thread only.
+    void _sync_submix();
 
     /// Extra retain on the active sim source: taken on main in update_parameters, released on handle change or cleanup.
     std::atomic<uintptr_t> retained_ipl_source_{0};
@@ -653,6 +660,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool batch_playing_known_ = false;
     bool batch_internal_stopped_ = false;
     uint64_t batch_play_serial_ = 0;
+    resonance::SubmixParams batch_submix_{};
     ResonanceServer::SourceUpdateParams batch_last_update_{};
     /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.
     struct BatchSlot {
@@ -883,6 +891,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// and volume; volume_db and max_db are no longer read.
     void set_batch_driven(bool p_enable);
     bool is_batch_driven() const { return batch_driven_; }
+    /// Audio Submix (FiveM): RadioFX chain before the spatial split, stereo gain after binaural. Batch-driven players only.
+    void set_submix(const PackedFloat32Array& p_effects, float p_gain_left, float p_gain_right);
     /// Hides AudioStreamPlayer3D::is_playing so a batch tick asks the engine once.
     bool is_playing() const { return batch_tick_active_ ? batch_playing_ : AudioStreamPlayer3D::is_playing(); }
     void internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta);
