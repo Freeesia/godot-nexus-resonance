@@ -1,0 +1,51 @@
+#ifndef RESONANCE_BAND_EQ_H
+#define RESONANCE_BAND_EQ_H
+
+#include <array>
+#include <cstdint>
+
+namespace resonance {
+
+/// Octave bands 125 Hz to 16 kHz as a cascade of a low shelf, six peaking filters and a high shelf (Fyvem-Change:
+/// speech-directivity).
+constexpr int kEqBands = 8;
+using BandDecibels = std::array<float, kEqBands>;
+
+/// Filter gains of a voice's direct and indirect cascades. Trivially copyable for LatestValueSlot.
+struct BandGains {
+    BandDecibels direct{};
+    BandDecibels indirect{};
+    /// Bumped on every change, so a consumer can tell a new value from the one it holds.
+    uint32_t serial = 0;
+};
+
+/// Main thread. Moves gains (filter gains in dB) towards the ones whose cascade meets target_db (dB at the octave centres)
+/// at the centres. The interaction of neighbouring filters is solved by re-linearising around the current gains (Valimaki
+/// and Liski 2017): four times from rest when gains are all 0 dB, otherwise once, as a target that moves a little from
+/// the last solved one is met by one step from the last gains.
+void solve_band_filters(const BandDecibels& target_db, float mix_rate, BandDecibels& gains);
+
+/// Audio-thread cascade over up to kMaxChannels channels. Filter gains move to the target with a 50 ms time constant.
+/// No allocation.
+class BandEq {
+  public:
+    static constexpr int kMaxChannels = 16;
+
+    void process(float* const* channels, int channel_count, int frames, const BandDecibels& target_db, float mix_rate);
+
+  private:
+    struct Section {
+        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+    };
+
+    BandDecibels current_db_{};
+    std::array<Section, kEqBands> sections_{};
+    /// Transposed direct form II memory, [channel][band][z1, z2].
+    std::array<std::array<std::array<float, 2>, kEqBands>, kMaxChannels> state_{};
+    /// True while state_ may hold memory, so an unused cascade does not clear it every block.
+    bool filtering_ = false;
+};
+
+} // namespace resonance
+
+#endif // RESONANCE_BAND_EQ_H

@@ -1230,7 +1230,8 @@ void ResonancePlayer::ensure_shared_reflection_on_main(ResonanceServer* srv) {
     cleanup_shared_reflection();
     if (!ctx || frame <= 0)
         return;
-    shared_reflection_.initialize(ctx, srv->get_sample_rate(), frame, srv->get_ambisonic_order(), srv->get_reflection_type(),
+    // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
+    shared_reflection_.initialize(ctx, srv->get_sample_rate(), frame, srv->get_ambisonic_order(), srv->get_source_reflection_type(),
                                   srv->get_realtime_simulation_duration(), srv->get_convolution_ir_max_samples(),
                                   srv->take_pooled_reflection_effect());
     if (iplAudioBufferAllocate(ctx, 2, frame, &shared_refl_accum_) != IPL_STATUS_SUCCESS) {
@@ -1362,7 +1363,8 @@ bool ResonancePlayer::reflection_try_apply(ResonanceStreamPlayback* voice, bool&
         }
         params = shared_tail_params_;
     }
-    const int refl_type = srv->get_reflection_type();
+    // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
+    const int refl_type = srv->get_source_reflection_type();
     const float wet_occ = resonance::sanitize_audio_float(refl_round_wet_occ_);
     const float curr_mix = resonance::sanitize_audio_float(resonance::conv_reflection_wet_mix_level(refl_round_mix_, wet_occ));
     bool fed = false;
@@ -1427,7 +1429,8 @@ bool ResonancePlayer::reflection_try_drain_tail(ResonanceStreamPlayback* voice, 
     IPLReflectionEffectParams params{};
     if (!srv->fetch_reverb_params(source_handle, params, nullptr))
         params = shared_tail_params_;
-    const int refl_type = srv->get_reflection_type();
+    // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
+    const int refl_type = srv->get_source_reflection_type();
     resonance::reflection_eos_tail_refresh_tan_device(refl_type, params, srv->get_tan_device_for_reflection());
     if (!voice->convolution_try_enter()) {
         refl_apply_reader_ = -1;

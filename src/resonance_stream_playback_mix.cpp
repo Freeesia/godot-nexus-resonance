@@ -205,7 +205,8 @@ void ResonanceStreamPlayback::_init_wet_effects(ResonanceServer* srv) {
     if (ResonancePlayer* owner = owner_player())
         owner->ensure_shared_reflection_on_main(srv);
     path_processor.initialize(context, current_sample_rate, frame_size_, order);
-    if (resonance::voice_needs_reverb_decoder(true, srv->get_reflection_type()))
+    // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
+    if (resonance::voice_needs_reverb_decoder(true, srv->get_source_reflection_type()))
         mixer_processor.initialize(context, current_sample_rate, frame_size_, order);
     wet_effects_initialized_ = true;
 }
@@ -543,6 +544,13 @@ void ResonanceStreamPlayback::_process_steam_audio_block() {
             params_current.enable_direct, params_current.use_binaural, params_current.direct_effect_transmission_type,
             params_current.direct_effect_hrtf_bilinear, params_current.spatial_blend, listener_cs,
             ResonanceUtils::to_ipl_vector3(params_current.source_position));
+        // Fyvem-Change: speech-directivity. Direct gains on the direct output only; fixed indirect gains on the input
+        // that reflections and pathing read below. The shared reverb send is still the final mix (fixed by reverb-send).
+        band_slot_.consume();
+        const resonance::BandGains& bands = band_slot_.front();
+        const float rate = static_cast<float>(current_sample_rate);
+        band_direct_eq_.process(sa_direct_out_buffer.data, direct_out_channels_, frame_size_, bands.direct, rate);
+        band_indirect_eq_.process(sa_in_buffer.data, 2, frame_size_, bands.indirect, rate);
         stage_clock.lap(instrumentation_block_stages_, resonance::BlockStage::Direct);
 
         _apply_reflections_wet(srv, reverb_to_player_output, dbg_reverb);
@@ -863,7 +871,8 @@ int32_t ResonanceStreamPlayback::_mix_drain_zero_input_tails(AudioFrame* buffer,
         const bool path_bufs = sa_path_out_buffer.data && sa_path_out_buffer.data[0] && sa_path_out_buffer.data[1];
         bool reflection_will_pull = false;
         if (gate_open && srv && current_source_handle >= 0 && reflection_have_params && reflection_tail > 0) {
-            const int eos_refl_type = srv->get_reflection_type();
+            // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
+            const int eos_refl_type = srv->get_source_reflection_type();
             bool mixer_available = true;
             if (eos_refl_type == resonance::kReflectionConvolution || eos_refl_type == resonance::kReflectionTan) {
                 auto mixer_probe = srv->scoped_mixer_read();

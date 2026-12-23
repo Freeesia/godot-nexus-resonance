@@ -24,6 +24,7 @@ var _suppress_runtime_config_notifications: bool = false
 
 const _RUNTIME_CONFIG_CUSTOM_SETTER_PROPERTIES: Array[StringName] = [
 	&"reflection_type",
+	&"source_reflection_type",
 	&"realtime_rays",
 	&"pathing_enabled",
 	&"direct_sim_interval",
@@ -89,6 +90,18 @@ var reflection_type: int:
 			reflection_type_changed.emit(v)
 			notify_property_list_changed()
 			_notify_runtime_config_property_changed(&"reflection_type")
+var _source_reflection_type: int = -1
+## Reflection type of per-source reflections ([member ResonancePlayerConfig.reflections_enabled]). Same as Reflection Type
+## follows [member reflection_type], which the listener reverb and the probe bake always use. Hybrid with a Parametric
+## [member reflection_type] gives a parametric listener reverb and hybrid per-source reflections.
+@export_enum("Same as Reflection Type:-1", "Convolution:0", "Parametric:1", "Hybrid:2")
+var source_reflection_type: int:
+	get:
+		return _source_reflection_type
+	set(v):
+		if _source_reflection_type != v:
+			_source_reflection_type = v
+			_notify_runtime_config_property_changed(&"source_reflection_type")
 var _ambisonic_order: int = 1
 ## Realtime Ambisonic Order for reverb playback (convolution channels, mixer/decode, pathing order)
 ## and realtime reflection simulation ([code]IPLSimulationSettings.maxOrder[/code]). Not the bake order.
@@ -535,6 +548,7 @@ func get_config() -> Dictionary:
 		"realtime_simulation_duration": realtime_simulation_duration,
 		"realtime_num_diffuse_samples": realtime_num_diffuse_samples,
 		"reflection_type": reflection_type,
+		"source_reflection_type": source_reflection_type,
 		"hybrid_reverb_transition_time": hybrid_reverb_transition_time,
 		"hybrid_reverb_overlap_percent": hybrid_reverb_overlap_percent,
 		"direct_binaural": direct_binaural,

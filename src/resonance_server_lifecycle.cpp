@@ -160,6 +160,7 @@ void ResonanceServer::_apply_config(Dictionary config) {
     max_bounces = config_.max_bounces;
     reverb_influence_radius = config_.reverb_influence_radius;
     reflection_type = config_.reflection_type;
+    source_reflection_type_ = config_.source_reflection_type; // Fyvem-Change: mixed-reflection-types.
     hybrid_reverb_transition_time = config_.hybrid_reverb_transition_time;
     hybrid_reverb_overlap_percent = config_.hybrid_reverb_overlap_percent;
     transmission_type = config_.transmission_type;
@@ -505,7 +506,9 @@ bool ResonanceServer::_init_scene_and_simulator() {
     simulation_settings.flags = static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_DIRECT | IPL_SIMULATIONFLAGS_REFLECTIONS |
                                                                 IPL_SIMULATIONFLAGS_PATHING);
     simulation_settings.sceneType = _scene_type();
-    simulation_settings.reflectionType = resonance::reflection_type_for_simulator(reflection_type);
+    // Fyvem-Change: mixed-reflection-types. Hybrid simulates both the IR and the parametric reverb, so it serves two types.
+    simulation_settings.reflectionType = resonance::reflection_type_for_simulator(
+        get_source_reflection_type() == reflection_type ? reflection_type : resonance::kReflectionHybrid);
     simulation_settings.openCLDevice = _opencl();
     simulation_settings.tanDevice = _tan();
     simulation_settings.maxNumOcclusionSamples = max_occlusion_samples;
@@ -529,7 +532,7 @@ bool ResonanceServer::_init_scene_and_simulator() {
     }
     simulator_created_with_pathing_ = true;
 
-    if (reflection_type == resonance::kReflectionConvolution || reflection_type == resonance::kReflectionTan) {
+    if (uses_reflection_mixer()) { // Fyvem-Change: mixed-reflection-types.
         IPLReflectionEffectSettings rs{};
         rs.type = (reflection_type == resonance::kReflectionTan) ? IPL_REFLECTIONEFFECTTYPE_TAN : IPL_REFLECTIONEFFECTTYPE_CONVOLUTION;
         rs.numChannels = get_num_channels_for_order();
@@ -611,7 +614,8 @@ bool ResonanceServer::_pooled_reflection_effect_matches(IPLContext context, cons
 }
 
 ReflectionEffectRecipe ResonanceServer::reflection_effect_recipe() const {
-    return ResonanceReflectionProcessor::effect_recipe(get_sample_rate(), get_audio_frame_size(), ambisonic_order, reflection_type,
+    // Fyvem-Change: mixed-reflection-types. The pool serves the players' per-source reflections.
+    return ResonanceReflectionProcessor::effect_recipe(get_sample_rate(), get_audio_frame_size(), ambisonic_order, get_source_reflection_type(),
                                                        realtime_simulation_duration, convolution_ir_max_samples_);
 }
 
