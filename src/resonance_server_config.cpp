@@ -139,6 +139,10 @@ void ResonanceServerConfig::apply(const Dictionary& config,
         reflection_type = resonance::kReflectionConvolution;
     if (reflection_type > resonance::kReflectionTan)
         reflection_type = resonance::kReflectionTan;
+    // Fyvem-Change: mixed-reflection-types. TrueAudio Next is not offered per source.
+    source_reflection_type = config_int(config, "source_reflection_type", source_reflection_type);
+    if (source_reflection_type < -1 || source_reflection_type > resonance::kReflectionHybrid)
+        source_reflection_type = -1;
     hybrid_reverb_transition_time = config_float(config, "hybrid_reverb_transition_time", hybrid_reverb_transition_time);
     if (hybrid_reverb_transition_time < 0.1f)
         hybrid_reverb_transition_time = 0.1f;

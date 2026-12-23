@@ -33,6 +33,7 @@ const char* const kEngineReinitProperties[] = {
     "realtime_bounces",
     "realtime_simulation_duration",
     "reflection_type",
+    "source_reflection_type",
     "hybrid_reverb_transition_time",
     "hybrid_reverb_overlap_percent",
     "use_virtual_surround",

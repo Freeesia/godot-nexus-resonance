@@ -1004,12 +1004,13 @@ IPLProbeBatch ResonanceServer::_get_pathing_batch_for_source(int32_t source_hand
     return resolved.batch;
 }
 
-bool ResonanceServer::_uses_convolution_or_hybrid_or_tan() const {
-    return reflection_type == resonance::kReflectionConvolution || reflection_type == resonance::kReflectionHybrid || reflection_type == resonance::kReflectionTan;
+// Fyvem-Change: mixed-reflection-types. Take the type, as the listener reverb source and the others can differ.
+bool ResonanceServer::_uses_convolution_or_hybrid_or_tan(int type) {
+    return type == resonance::kReflectionConvolution || type == resonance::kReflectionHybrid || type == resonance::kReflectionTan;
 }
 
-bool ResonanceServer::_uses_parametric_or_hybrid() const {
-    return reflection_type == resonance::kReflectionParametric || reflection_type == resonance::kReflectionHybrid;
+bool ResonanceServer::_uses_parametric_or_hybrid(int type) {
+    return type == resonance::kReflectionParametric || type == resonance::kReflectionHybrid;
 }
 
 bool ResonanceServer::_is_reflection_type_compatible(int baked_type) const {

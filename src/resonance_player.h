@@ -671,6 +671,9 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     resonance::SubmixParams batch_submix_{};
     resonance::BandGains batch_bands_{};
     resonance::BandDecibels batch_direct_target_{};
+    /// set_source_reflections (Fyvem-Change: mixed-reflection-types). -1 = as the player config says.
+    int8_t batch_source_reflections_ = -1;
+    float batch_direct_gain_ = 0.0f;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
     /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.
     struct BatchSlot {
@@ -685,6 +688,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void _batch_send_source_update(ResonanceServer* srv);
     void _batch_sync_playback(ResonanceServer* srv, double p_delta);
     void _batch_apply_playback_params(ResonanceServer* srv, ResonanceDebugData* opt_debug_out, double delta_seconds);
+    float _batch_direct_gain(ResonanceServer* srv);
 
     void _update_stream_setup();
     /// With player_config, turns off the AudioStreamPlayer3D attenuation and max_distance so Steam Audio owns distance.
@@ -908,6 +912,12 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void set_indirect_bands(const PackedFloat32Array& p_decibels);
     /// Called by ResonanceServer.update_batch_bands.
     void internal_set_direct_bands(const float* p_decibels, float p_mix_rate);
+    /// Turns per-source reflections on or off in place of the player config's reflections_enabled. While on, the source
+    /// does not send to the shared listener reverb. Batch-driven players only.
+    void set_source_reflections(bool p_enabled);
+    /// Linear direct gain at the listener (volume, distance attenuation, occlusion and mid-band transmission) of the last
+    /// batch tick; 0 while not playing or before the source exists.
+    float internal_get_batch_direct_gain() const { return batch_direct_gain_; }
     /// Hides AudioStreamPlayer3D::is_playing so a batch tick asks the engine once.
     bool is_playing() const { return batch_tick_active_ ? batch_playing_ : AudioStreamPlayer3D::is_playing(); }
     void internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta);

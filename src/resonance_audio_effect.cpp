@@ -84,9 +84,8 @@ bool ResonanceAudioEffectInstance::try_prewarm_processor() {
     if (!srv || !srv->is_initialized() || ResonanceServer::ipl_audio_teardown_active())
         return false;
 
-    const int rt = srv->get_reflection_type();
-    if ((rt == resonance::kReflectionConvolution || rt == resonance::kReflectionTan) &&
-        srv->get_reflection_mixer_handle() == nullptr)
+    // Fyvem-Change: mixed-reflection-types. The mixer serves the listener reverb or the per-source reflections.
+    if (srv->uses_reflection_mixer() && srv->get_reflection_mixer_handle() == nullptr)
         return false;
 
     const int server_frame_size = srv->get_audio_frame_size();
@@ -120,9 +119,8 @@ void ResonanceAudioEffectInstance::_process(const void* src_buffer, AudioFrame* 
 
     // The context can exist before the reflection mixer does; that is a normal startup state.
     {
-        const int rt_init = srv->get_reflection_type();
-        if ((rt_init == resonance::kReflectionConvolution || rt_init == resonance::kReflectionTan) &&
-            srv->get_reflection_mixer_handle() == nullptr) {
+        // Fyvem-Change: mixed-reflection-types.
+        if (srv->uses_reflection_mixer() && srv->get_reflection_mixer_handle() == nullptr) {
             write_silence(dst_buffer, frame_count);
             return;
         }
@@ -181,9 +179,8 @@ void ResonanceAudioEffectInstance::_process(const void* src_buffer, AudioFrame* 
     // The listener reverb feeds the mixer before the mixer return pulls it.
     const auto bus_t0 = std::chrono::steady_clock::now();
     listener_reverb_.apply(*srv, dst_buffer, frame_count, mixer, listener_coords);
-    const int reflection_type = srv->get_reflection_type();
-    const bool feeds_mixer =
-        reflection_type == resonance::kReflectionConvolution || reflection_type == resonance::kReflectionTan;
+    // Fyvem-Change: mixed-reflection-types.
+    const bool feeds_mixer = srv->uses_reflection_mixer();
     // Parametric and Hybrid wet is already in dst.
     bool success = !feeds_mixer || (mixer && processor.process_mixer_return(mixer, listener_coords, dst_buffer, frame_count));
     const auto bus_t1 = std::chrono::steady_clock::now();
