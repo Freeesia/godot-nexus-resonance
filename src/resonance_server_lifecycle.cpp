@@ -893,6 +893,8 @@ void ResonanceServer::_shutdown_steam_audio() {
         return;
 
     ipl_teardown_active_.store(true, std::memory_order_release);
+    // Loads on other threads finish before the context and the registry are torn down.
+    { std::unique_lock<std::shared_mutex> wait_for_loads(probe_batch_load_mutex_); }
 
     // Reset the gates first so late audio and main thread calls stop using IPL.
     listener_seq_.store(0, std::memory_order_release);
