@@ -477,6 +477,11 @@ void ResonancePlayer::set_source_reflections(bool p_enabled) {
     batch_source_reflections_ = p_enabled ? 1 : 0;
 }
 
+void ResonancePlayer::set_pathing_probe_batch(int32_t p_handle) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_pathing_probe_batch: the player must be batch_driven.");
+    batch_pathing_probe_batch_ = p_handle < 0 ? -1 : p_handle;
+}
+
 PackedFloat32Array ResonanceServer::get_batch_direct_gains() const {
     PackedFloat32Array gains;
     gains.resize(static_cast<int64_t>(batch_players_.size()));

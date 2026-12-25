@@ -644,6 +644,8 @@ void ResonancePlayer::_prepare_source_for_simulation(ResonanceServer* srv) {
 }
 
 int32_t ResonancePlayer::_resolve_pathing_probe_batch() {
+    if (batch_driven_ && batch_pathing_probe_batch_ >= 0)
+        return batch_pathing_probe_batch_;
     if (pathing_probe_volume.is_empty())
         return -1;
     Node* node = get_node_or_null(pathing_probe_volume);

@@ -673,6 +673,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     resonance::BandDecibels batch_direct_target_{};
     /// set_source_reflections (Fyvem-Change: mixed-reflection-types). -1 = as the player config says.
     int8_t batch_source_reflections_ = -1;
+    /// set_pathing_probe_batch (Fyvem-Change: pathing-batch-select). -1 = the batch of pathing_probe_volume.
+    int32_t batch_pathing_probe_batch_ = -1;
     float batch_direct_gain_ = 0.0f;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
     /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.
@@ -915,6 +917,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// Turns per-source reflections on or off in place of the player config's reflections_enabled. While on, the source
     /// does not send to the shared listener reverb. Batch-driven players only.
     void set_source_reflections(bool p_enabled);
+    void set_pathing_probe_batch(int32_t p_handle);
     /// Linear direct gain at the listener (volume, distance attenuation, occlusion and mid-band transmission) of the last
     /// batch tick; 0 while not playing or before the source exists.
     float internal_get_batch_direct_gain() const { return batch_direct_gain_; }
