@@ -130,6 +130,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
         batch_playing_ = false;
         playing_for_audio_.store(false, std::memory_order_release);
     } else if (!batch_playing_) {
+        _batch_release_pathing(srv);
         _sync_source_simulation_activity(srv);
     } else {
         _invalidate_source_handle_if_stale(srv);
@@ -148,6 +149,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
                 batch_update_sent_ = false;
             }
             _batch_send_source_update(srv);
+            _batch_sync_pathing(srv, p_delta);
             _batch_sync_playback(srv, p_delta);
         }
     }
@@ -475,6 +477,103 @@ void ResonancePlayer::set_indirect_bands(const PackedFloat32Array& p_decibels) {
 void ResonancePlayer::set_source_reflections(bool p_enabled) {
     ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_source_reflections: the player must be batch_driven.");
     batch_source_reflections_ = p_enabled ? 1 : 0;
+}
+
+void ResonancePlayer::set_pathing_probe_batch(int32_t p_handle) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_pathing_probe_batch: the player must be batch_driven.");
+    batch_pathing_probe_batch_ = p_handle < 0 ? -1 : p_handle;
+}
+
+void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) {
+    PathingSources& p = batch_pathing_;
+    // A server reinit drops every source; the new source_handle takes the requested batch without a fade.
+    const uint32_t epoch = srv->get_source_lifecycle_epoch();
+    if (batch_pathing_epoch_ != epoch) {
+        p = PathingSources{};
+        batch_pathing_batch_ = batch_pathing_probe_batch_;
+        batch_pathing_epoch_ = epoch;
+    }
+    if (p.incoming < 0 && batch_pathing_probe_batch_ != batch_pathing_batch_) {
+        if (!srv->is_pathing_enabled()) {
+            if (p.handle < 0)
+                batch_pathing_batch_ = batch_pathing_probe_batch_;
+        } else {
+            p.incoming = srv->create_source_handle(batch_pose_.origin, 0.0f, String(), 1);
+            if (p.incoming >= 0) {
+                batch_pathing_incoming_batch_ = batch_pathing_probe_batch_;
+                batch_pathing_incoming_ready_ = false;
+                p.weight = 0.0f;
+                // The pathing uses the distance model of source_handle (_setup_attenuation).
+                const AttenuationSetupCache& a = attenuation_setup_cache_;
+                if (a.valid) {
+                    PackedFloat32Array curve;
+                    curve.resize(a.num_curve_samples);
+                    for (int i = 0; i < a.num_curve_samples; i++)
+                        curve[i] = a.curve_samples[i];
+                    srv->set_source_attenuation_callback_data(p.incoming, a.mode, a.min_distance, a.max_distance, curve);
+                }
+            }
+        }
+    }
+    if (p.handle >= 0)
+        _batch_send_pathing_update(srv, p.handle, batch_pathing_batch_);
+    if (p.incoming >= 0) {
+        _batch_send_pathing_update(srv, p.incoming, batch_pathing_incoming_batch_);
+        FetchedPathingParams fetched{};
+        if (!batch_pathing_incoming_ready_) {
+            batch_pathing_incoming_ready_ = srv->fetch_pathing_params(p.incoming, fetched);
+        } else if (p.weight < 1.0f) {
+            p.weight = std::min(1.0f, p.weight + static_cast<float>(p_delta / kPathingFadeSec));
+        } else {
+            // The voices had the full weight on the incoming source for a tick.
+            if (p.handle >= 0)
+                srv->destroy_source_handle(p.handle);
+            p.handle = p.incoming;
+            batch_pathing_batch_ = batch_pathing_incoming_batch_;
+            p.incoming = -1;
+            p.weight = 0.0f;
+        }
+    }
+    _batch_publish_pathing();
+}
+
+// A stopped player (tails drained) keeps no pathing-only source; on the next play source_handle carries the requested
+// batch.
+void ResonancePlayer::_batch_release_pathing(ResonanceServer* srv) {
+    if (batch_pathing_.handle < 0 && batch_pathing_.incoming < 0)
+        return;
+    if (batch_pathing_epoch_ == srv->get_source_lifecycle_epoch()) {
+        for (const int32_t h : {batch_pathing_.handle, batch_pathing_.incoming}) {
+            if (h >= 0)
+                srv->destroy_source_handle(h);
+        }
+    }
+    batch_pathing_ = PathingSources{};
+    batch_pathing_batch_ = batch_pathing_probe_batch_;
+    _batch_publish_pathing();
+}
+
+void ResonancePlayer::_batch_publish_pathing() {
+    for (ResonanceStreamPlayback* pb : batch_bound_voices_) {
+        if (pb && !(pb->pathing_sources_published_ == batch_pathing_)) {
+            pb->pathing_sources_slot_.publish(batch_pathing_);
+            pb->pathing_sources_published_ = batch_pathing_;
+        }
+    }
+}
+
+// A pathing-only source: no reflections, occlusion or transmission. Steam Audio still runs its plain direct pass.
+void ResonancePlayer::_batch_send_pathing_update(ResonanceServer* srv, int32_t p_handle, int32_t p_batch) {
+    ResonanceServer::SourceUpdateParams params =
+        _build_source_update_params(srv, p_batch >= 0 ? p_batch : _node_pathing_probe_batch());
+    params.pathing_enabled_override = 1;
+    params.reflections_enabled_override = 0;
+    params.simulation_occlusion_enabled = false;
+    params.simulation_transmission_enabled = false;
+    if (srv->uses_batch_source_updates())
+        srv->enqueue_source_update(p_handle, params);
+    else
+        srv->try_update_source(p_handle, params);
 }
 
 PackedFloat32Array ResonanceServer::get_batch_direct_gains() const {
