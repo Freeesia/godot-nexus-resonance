@@ -107,7 +107,8 @@ void ResonanceStreamPlayback::_cleanup_steam_audio() {
     _release_retained_source();
 
     direct_processor.cleanup();
-    path_processor.cleanup();
+    for (PathingLane& lane : pathing_lanes_)
+        lane.processor.cleanup();
     mixer_processor.cleanup();
     wet_effects_initialized_ = false;
 
@@ -204,7 +205,8 @@ void ResonanceStreamPlayback::_init_wet_effects(ResonanceServer* srv) {
     // One effect lives on the player. A per-voice effect would Apply the same IR and free the read buffer.
     if (ResonancePlayer* owner = owner_player())
         owner->ensure_shared_reflection_on_main(srv);
-    path_processor.initialize(context, current_sample_rate, frame_size_, order);
+    for (PathingLane& lane : pathing_lanes_)
+        lane.processor.initialize(context, current_sample_rate, frame_size_, order);
     // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
     if (resonance::voice_needs_reverb_decoder(true, srv->get_source_reflection_type()))
         mixer_processor.initialize(context, current_sample_rate, frame_size_, order);
@@ -247,7 +249,8 @@ void ResonanceStreamPlayback::resolve_stale_steam_context_on_main() {
     direct_processor.ensure_hrtf_effects_on_main(hrtf);
     ResonancePlayer* owner = owner_player();
     direct_processor.ensure_ambisonics_encode_on_main(owner && owner->internal_wants_ambisonics_encode());
-    path_processor.ensure_hrtf_on_main(hrtf);
+    for (PathingLane& lane : pathing_lanes_)
+        lane.processor.ensure_hrtf_on_main(hrtf);
     _ensure_wet_effects_on_main(srv);
 }
 
@@ -373,8 +376,50 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
     }
 
     srv->record_pathing_player_gate_enter();
+    // Fyvem-Change: pathing-batch-select. A pathing source keeps its lane; a new one takes a lane that went silent.
+    pathing_sources_slot_.consume();
+    const PathingSources& sources = pathing_sources_slot_.front();
+    const int32_t wanted[2] = {sources.handle, sources.incoming};
+    const float wanted_gain[2] = {sources.incoming >= 0 ? 1.0f - sources.weight : 1.0f, sources.weight};
+    float gains[2] = {0.0f, 0.0f};
+    bool taken[2] = {false, false};
+    for (int w = 0; w < 2 && wanted[w] >= (w == 0 ? -1 : 0); w++) {
+        int lane = -1;
+        for (int l = 0; l < 2 && lane < 0; l++) {
+            if (!taken[l] && pathing_lanes_[static_cast<size_t>(l)].handle == wanted[w])
+                lane = l;
+        }
+        for (int l = 0; l < 2 && lane < 0; l++) {
+            if (!taken[l] && pathing_lanes_[static_cast<size_t>(l)].gain == 0.0f) {
+                lane = l;
+                pathing_lanes_[static_cast<size_t>(l)].reset(wanted[w]);
+            }
+        }
+        if (lane < 0)
+            continue;
+        taken[lane] = true;
+        gains[lane] = wanted_gain[w];
+    }
+
+    float dbg_path = 0.0f;
+    bool applied = false;
+    for (int l = 0; l < 2; l++) {
+        PathingLane& lane = pathing_lanes_[static_cast<size_t>(l)];
+        if (lane.gain > 0.0f || gains[l] > 0.0f)
+            applied |= _apply_pathing_lane(srv, listener_cs, lane, gains[l], dbg_path);
+        lane.gain = gains[l];
+    }
+    if (!applied)
+        return 0.0f;
+    prev_pathing_mix_level_ = params_current.pathing_mix_level;
+    srv->record_pathing_player_applied();
+    return dbg_path;
+}
+
+bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs, PathingLane& lane,
+                                                  float gain, float& out_dbg) {
     FetchedPathingParams fetched{};
-    const bool fetch_ok = srv->fetch_pathing_params(current_source_handle, fetched);
+    const bool fetch_ok = srv->fetch_pathing_params(lane.handle >= 0 ? lane.handle : current_source_handle, fetched);
     const bool pathing_current = srv->are_pathing_results_current();
     const uint32_t path_epoch = srv->get_pathing_param_cache_epoch();
     IPLPathEffectParams path_params{};
@@ -382,17 +427,17 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
         path_params = fetched.params;
         path_params.order = resonance::pathing_apply_order(srv->get_ambisonic_order());
         // Copied so the end-of-stream Apply keeps these SH coefficients across cache swaps.
-        pathing_tail_sh_coeffs_ = fetched.shCoeffs;
-        pathing_tail_have_params_ = true;
-        pathing_tail_param_epoch_ = path_epoch;
+        lane.tail_sh_coeffs = fetched.shCoeffs;
+        lane.tail_have_params = true;
+        lane.tail_param_epoch = path_epoch;
     } else {
         // The last SH coefficients bridge brief cache flips; only count a miss when they cannot.
-        if (!resonance::pathing_wet_should_apply_stale(fetch_ok, pathing_tail_have_params_ && pathing_tail_params_.shCoeffs,
-                                                       pathing_tail_param_epoch_, path_epoch, pathing_current)) {
+        if (!resonance::pathing_wet_should_apply_stale(fetch_ok, lane.tail_have_params && lane.tail_params.shCoeffs,
+                                                       lane.tail_param_epoch, path_epoch, pathing_current)) {
             srv->record_pathing_player_fetch_miss();
-            return 0.0f;
+            return false;
         }
-        path_params = pathing_tail_params_;
+        path_params = lane.tail_params;
         path_params.order = resonance::pathing_apply_order(srv->get_ambisonic_order());
     }
 
@@ -404,17 +449,17 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
         path_params.hrtf = nullptr;
         path_params.binaural = IPL_FALSE;
     }
-    path_params.shCoeffs = pathing_tail_sh_coeffs_.data();
+    path_params.shCoeffs = lane.tail_sh_coeffs.data();
     if (fetch_ok)
-        pathing_tail_params_ = path_params;
+        lane.tail_params = path_params;
 
     const int32_t path_order = path_params.order;
     const int n = resonance::pathing_sh_coeff_count(path_order);
     instrumentation_last_pathing_order.store(path_order, std::memory_order_relaxed);
     if (path_order >= 0) {
         double sum_sq = 0.0;
-        for (int i = 0; i < n && i < static_cast<int>(pathing_tail_sh_coeffs_.size()); i++) {
-            const double c = static_cast<double>(pathing_tail_sh_coeffs_[static_cast<size_t>(i)]);
+        for (int i = 0; i < n && i < static_cast<int>(lane.tail_sh_coeffs.size()); i++) {
+            const double c = static_cast<double>(lane.tail_sh_coeffs[static_cast<size_t>(i)]);
             sum_sq += c * c;
         }
         const float energy = static_cast<float>(sum_sq);
@@ -427,8 +472,8 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
         memset(sa_path_out_buffer.data[0], 0, frame_size_ * sizeof(float));
     if (sa_path_out_buffer.data[1])
         memset(sa_path_out_buffer.data[1], 0, frame_size_ * sizeof(float));
-    path_processor.process(sa_in_buffer, path_params, sa_path_out_buffer, prev_pathing_mix_level_,
-                           params_current.pathing_mix_level);
+    lane.processor.process(sa_in_buffer, path_params, sa_path_out_buffer, prev_pathing_mix_level_ * lane.gain,
+                           params_current.pathing_mix_level * gain);
 
     float path_sum_sq = 0.0f;
     for (int i = 0; i < frame_size_; i++) {
@@ -439,16 +484,23 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
     const float path_out_rms =
         (frame_size_ > 0) ? std::sqrt(path_sum_sq / (2.0f * static_cast<float>(frame_size_))) : 0.0f;
     instrumentation_last_pathing_out_rms.store(path_out_rms, std::memory_order_relaxed);
-    const float dbg_path = resonance::sanitize_audio_float(std::clamp(path_out_rms, 0.0f, 1.0f));
+    out_dbg = std::max(out_dbg, resonance::sanitize_audio_float(std::clamp(path_out_rms, 0.0f, 1.0f)));
     for (int i = 0; i < frame_size_; i++) {
         if (sa_final_mix_buffer.data[0])
             sa_final_mix_buffer.data[0][i] += sa_path_out_buffer.data[0][i];
         if (direct_out_channels_ >= 2 && sa_final_mix_buffer.data[1])
             sa_final_mix_buffer.data[1][i] += sa_path_out_buffer.data[1][i];
     }
-    prev_pathing_mix_level_ = params_current.pathing_mix_level;
-    srv->record_pathing_player_applied();
-    return dbg_path;
+    return true;
+}
+
+void ResonanceStreamPlayback::PathingLane::reset(int32_t p_handle) {
+    processor.reset_effect();
+    handle = p_handle;
+    gain = 0.0f;
+    tail_have_params = false;
+    tail_param_epoch = 0;
+    memset(&tail_params, 0, sizeof(tail_params));
 }
 
 void ResonanceStreamPlayback::_process_passthrough_block() {
@@ -867,7 +919,8 @@ int32_t ResonanceStreamPlayback::_mix_drain_zero_input_tails(AudioFrame* buffer,
         ResonancePlayer* owner = owner_player();
         const int reflection_tail = owner ? owner->shared_reflection_tail_samples() : 0;
         const bool reflection_have_params = owner && srv && owner->shared_reflection_tail_applyable(srv);
-        const int path_tail = path_processor.get_tail_size_samples();
+        const int path_tail = std::max(pathing_lanes_[0].processor.get_tail_size_samples(),
+                                       pathing_lanes_[1].processor.get_tail_size_samples());
         const bool path_bufs = sa_path_out_buffer.data && sa_path_out_buffer.data[0] && sa_path_out_buffer.data[1];
         bool reflection_will_pull = false;
         if (gate_open && srv && current_source_handle >= 0 && reflection_have_params && reflection_tail > 0) {
@@ -970,21 +1023,23 @@ int32_t ResonanceStreamPlayback::_mix_drain_zero_input_tails(AudioFrame* buffer,
             if (srv_guard && resonance::voice_may_convolve_source(get_voice_source_handle(), current_source_handle))
                 produced |= _drain_shared_reflection_tail(srv_guard);
 
-            if (current_source_handle >= 0 && srv_guard && srv_guard->is_pathing_enabled() &&
-                path_processor.get_tail_size_samples() > 0 && sa_path_out_buffer.data && sa_path_out_buffer.data[0] &&
-                sa_path_out_buffer.data[1]) {
-                if (path_processor.process_tail(sa_path_out_buffer)) {
-                    for (int i = 0; i < frame_size_; i++) {
-                        if (sa_final_mix_buffer.data[0])
-                            sa_final_mix_buffer.data[0][i] += sa_path_out_buffer.data[0][i];
-                        if (direct_out_channels_ >= 2 && sa_final_mix_buffer.data[1])
-                            sa_final_mix_buffer.data[1][i] += sa_path_out_buffer.data[1][i];
+            for (PathingLane& lane : pathing_lanes_) {
+                if (current_source_handle >= 0 && srv_guard && srv_guard->is_pathing_enabled() &&
+                    lane.processor.get_tail_size_samples() > 0 && sa_path_out_buffer.data && sa_path_out_buffer.data[0] &&
+                    sa_path_out_buffer.data[1]) {
+                    if (lane.processor.process_tail(sa_path_out_buffer)) {
+                        for (int i = 0; i < frame_size_; i++) {
+                            if (sa_final_mix_buffer.data[0])
+                                sa_final_mix_buffer.data[0][i] += sa_path_out_buffer.data[0][i];
+                            if (direct_out_channels_ >= 2 && sa_final_mix_buffer.data[1])
+                                sa_final_mix_buffer.data[1][i] += sa_path_out_buffer.data[1][i];
+                        }
+                        produced = true;
                     }
-                    produced = true;
                 }
+                if (lane.processor.get_tail_size_samples() <= 0)
+                    lane.tail_have_params = false;
             }
-            if (path_processor.get_tail_size_samples() <= 0)
-                pathing_tail_have_params_ = false;
 
             if (!produced)
                 break;

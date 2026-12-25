@@ -56,6 +56,15 @@ namespace godot {
 
 class ResonancePlayer;
 
+/// The sources whose pathing a voice plays (Fyvem-Change: pathing-batch-select). `handle` -1 = the voice's own source.
+/// While `incoming` >= 0 the voice plays `handle` at 1 - `weight` and `incoming` at `weight`.
+struct PathingSources {
+    int32_t handle = -1;
+    int32_t incoming = -1;
+    float weight = 0.0f;
+    bool operator==(const PathingSources& o) const { return handle == o.handle && incoming == o.incoming && weight == o.weight; }
+};
+
 struct PlaybackParameters {
     int32_t source_handle = -1;
     float occlusion = 1.0f; // 1 = line of sight, 0 = fully occluded
@@ -151,6 +160,11 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     resonance::BandEq band_direct_eq_; // Audio thread only.
     resonance::BandEq band_indirect_eq_; // Audio thread only.
 
+    /// Pathing sources of the voice (Fyvem-Change: pathing-batch-select). Published by the batch tick, consumed by the
+    /// audio thread.
+    resonance::LatestValueSlot<PathingSources> pathing_sources_slot_;
+    PathingSources pathing_sources_published_{}; // Main thread only.
+
     /// Extra retain on the active sim source: taken on main in update_parameters, released on handle change or cleanup.
     std::atomic<uintptr_t> retained_ipl_source_{0};
     std::atomic<int32_t> retained_source_handle_{-1};
@@ -174,7 +188,23 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     uint64_t next_prewarm_retry_msec_ = 0;
 
     ResonanceDirectProcessor direct_processor;
-    ResonancePathProcessor path_processor;
+    /// One pathing source's path effect. Two lanes cross-fade when the pathing source changes (Fyvem-Change:
+    /// pathing-batch-select); without set_pathing_probe_batch only lane 0 plays.
+    struct PathingLane {
+        ResonancePathProcessor processor;
+        /// PathingSources::handle or ::incoming; -1 = the voice's own source.
+        int32_t handle = -1;
+        /// Gain of the last block; 0 lets the lane take another source.
+        float gain = 0.0f;
+        /// Last path params, reused while live params are stale; their SH coeffs point into tail_sh_coeffs.
+        IPLPathEffectParams tail_params{};
+        bool tail_have_params = false;
+        uint32_t tail_param_epoch = 0;
+        /// Own copy of the SH coeffs (order 3 at most): the server may swap its caches while the tail still plays.
+        std::array<float, 16> tail_sh_coeffs{};
+        void reset(int32_t p_handle);
+    };
+    std::array<PathingLane, 2> pathing_lanes_;
     ResonanceMixerProcessor mixer_processor;
 
     IPLAudioBuffer sa_in_buffer{};
@@ -237,13 +267,6 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     bool input_started = false;
 
     float parametric_path_sh_coeffs[4];
-
-    /// Last path params, reused while live params are stale; their SH coeffs point into pathing_tail_sh_coeffs_.
-    IPLPathEffectParams pathing_tail_params_{};
-    bool pathing_tail_have_params_ = false;
-    uint32_t pathing_tail_param_epoch_ = 0;
-    /// Own copy of the SH coeffs (order 3 at most): the server may swap its caches while the tail still plays.
-    std::array<float, 16> pathing_tail_sh_coeffs_{};
 
     /// Set by _stop() or a soft stop from ResonancePlayer::stop(). Starts the tail drain: _is_playing() stays true
     /// until the reverb and path tails have decayed or the grace budget runs out.
@@ -323,6 +346,8 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     void _remember_audio_thread();
     void _apply_reflections_wet(ResonanceServer* srv, bool& out_reverb_to_player, float& out_dbg_reverb);
     float _apply_pathing_wet(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs);
+    bool _apply_pathing_lane(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs, PathingLane& lane, float gain,
+                             float& out_dbg);
     void _process_passthrough_block();
     void _sync_params();
     void _note_mix_timing(int32_t frames);
@@ -675,6 +700,15 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int8_t batch_source_reflections_ = -1;
     /// set_pathing_probe_batch (Fyvem-Change: pathing-batch-select). -1 = the batch of pathing_probe_volume.
     int32_t batch_pathing_probe_batch_ = -1;
+    /// After the first batch change a pathing-only source carries the pathing (batch_pathing_.handle); -1 = source_handle.
+    /// A change adds an incoming pathing-only source on the new batch; once it has pathing results the voices fade to it
+    /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing).
+    PathingSources batch_pathing_{};
+    int32_t batch_pathing_batch_ = -1;
+    int32_t batch_pathing_incoming_batch_ = -1;
+    bool batch_pathing_incoming_ready_ = false;
+    uint32_t batch_pathing_epoch_ = 0;
+    static constexpr double kPathingFadeSec = 0.5;
     float batch_direct_gain_ = 0.0f;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
     /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.
@@ -688,6 +722,10 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     Vector3 _source_position() const;
     bool _batch_finish_or_drain(ResonanceServer* srv, double p_delta);
     void _batch_send_source_update(ResonanceServer* srv);
+    void _batch_sync_pathing(ResonanceServer* srv, double p_delta);
+    void _batch_send_pathing_update(ResonanceServer* srv, int32_t p_handle, int32_t p_batch);
+    void _batch_release_pathing(ResonanceServer* srv);
+    void _batch_publish_pathing();
     void _batch_sync_playback(ResonanceServer* srv, double p_delta);
     void _batch_apply_playback_params(ResonanceServer* srv, ResonanceDebugData* opt_debug_out, double delta_seconds);
     float _batch_direct_gain(ResonanceServer* srv);
@@ -776,6 +814,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void _setup_attenuation(ResonanceServer* srv);
     void _prepare_source_for_simulation(ResonanceServer* srv);
     int32_t _resolve_pathing_probe_batch();
+    int32_t _node_pathing_probe_batch();
     /// A source of a stopped player (tail drained) or a virtual one costs no simulation; play() re-arms it before
     /// the first mix.
     void _sync_source_simulation_activity(ResonanceServer* srv);
