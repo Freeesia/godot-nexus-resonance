@@ -679,6 +679,20 @@ bool ResonanceServer::bake_manual_grid(const PackedVector3Array& points, Ref<Res
     });
 }
 
+PackedFloat32Array ResonanceServer::bake_reverb_bands(const PackedVector3Array& points, float spacing) {
+    PackedFloat32Array bands;
+    if (!_ctx() || !scene || points.is_empty())
+        return bands;
+    const int nb = _get_bake_num_bounces();
+    const int nr = _get_bake_num_rays();
+    const int nt = _get_bake_num_threads();
+    _with_bake_scene([this, &points, &bands, spacing, nb, nr, nt](IPLScene bake_scene) {
+        bands = baker.bake_reverb_bands(_ctx(), bake_scene, _tracer_type_for_mesh_operations(), _opencl(), _radeon(), points, spacing, nb, nr, nt, bake_progress_callback, this);
+        return !bands.is_empty();
+    });
+    return bands;
+}
+
 bool ResonanceServer::bake_probes_for_volume(const Transform3D& volume_transform, Vector3 extents, float spacing,
                                              int generation_type, float height_above_floor, Ref<ResonanceProbeData> probe_data_res,
                                              const Array& exclusion_boxes) {
