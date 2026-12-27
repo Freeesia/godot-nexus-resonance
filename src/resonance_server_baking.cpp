@@ -679,6 +679,20 @@ bool ResonanceServer::bake_manual_grid(const PackedVector3Array& points, Ref<Res
     });
 }
 
+PackedFloat32Array ResonanceServer::bake_reverb_bands(Ref<ResonanceProbeData> data, float spacing) {
+    PackedFloat32Array bands;
+    if (!_ctx() || !scene || data.is_null() || data->get_data().is_empty())
+        return bands;
+    const int nb = _get_bake_num_bounces();
+    const int nr = _get_bake_num_rays();
+    const int nt = _get_bake_num_threads();
+    _with_bake_scene([this, &data, &bands, spacing, nb, nr, nt](IPLScene bake_scene) {
+        bands = baker.bake_reverb_bands(_ctx(), bake_scene, _tracer_type_for_mesh_operations(), _opencl(), _radeon(), data, spacing, nb, nr, nt, bake_progress_callback, this);
+        return !bands.is_empty();
+    });
+    return bands;
+}
+
 bool ResonanceServer::bake_probes_for_volume(const Transform3D& volume_transform, Vector3 extents, float spacing,
                                              int generation_type, float height_above_floor, Ref<ResonanceProbeData> probe_data_res,
                                              const Array& exclusion_boxes) {
@@ -811,6 +825,9 @@ void ResonanceServer::cancel_pathing_bake() {
 }
 
 int32_t ResonanceServer::load_probe_batch(Ref<ResonanceProbeData> data) {
+    std::shared_lock<std::shared_mutex> load_lock(probe_batch_load_mutex_);
+    if (ipl_teardown_active_.load(std::memory_order_acquire))
+        return -1;
     if (!_ctx() || data.is_null()) {
         UtilityFunctions::push_warning("Nexus Resonance: load_probe_batch skipped (no context or null data)");
         return -1;
@@ -829,10 +846,14 @@ int32_t ResonanceServer::load_probe_batch(Ref<ResonanceProbeData> data) {
     int baked_type = data->get_baked_reflection_type();
     if (baked_type >= 0 && baked_type <= 2) {
         if (!_is_reflection_type_compatible(baked_type)) {
+            static std::mutex s_warned_mismatch_mutex;
             static std::set<std::pair<int, int>> s_warned_mismatch;
-            auto key = std::make_pair(baked_type, reflection_type);
-            if (s_warned_mismatch.find(key) == s_warned_mismatch.end()) {
-                s_warned_mismatch.insert(key);
+            bool first_warning = false;
+            {
+                std::lock_guard<std::mutex> warned_lock(s_warned_mismatch_mutex);
+                first_warning = s_warned_mismatch.insert(std::make_pair(baked_type, reflection_type)).second;
+            }
+            if (first_warning) {
                 const char* baked_names[] = {"Convolution", "Parametric", "Hybrid"};
                 const char* runt_names[] = {"Convolution", "Parametric", "Hybrid", "TrueAudio Next"};
                 int runt_idx = (reflection_type >= resonance::kReflectionConvolution && reflection_type <= resonance::kReflectionTan)

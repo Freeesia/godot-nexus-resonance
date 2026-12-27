@@ -65,6 +65,7 @@ static void collect_collision_object_rids_recursive(Node* node, std::vector<RID>
 } // namespace
 
 ResonanceStreamPlayback::ResonanceStreamPlayback() {
+    pathing_lanes_[0].gain = 1.0f;
     params_current.apply_air_absorption = false;
     params_current.air_absorption[0] = 1.0f;
     params_current.air_absorption[1] = 1.0f;
@@ -216,10 +217,9 @@ void ResonanceStreamPlayback::_reset_voice_dsp_state() {
     prev_parametric_reflections_mix_level_ = 0.0f;
     prev_pathing_mix_level_ = 0.0f;
     // Shared reflection stays armed. Resetting it would cut the previous voice's tail.
-    path_processor.reset_effect();
-    pathing_tail_have_params_ = false;
-    pathing_tail_param_epoch_ = 0;
-    memset(&pathing_tail_params_, 0, sizeof(pathing_tail_params_));
+    for (PathingLane& lane : pathing_lanes_)
+        lane.reset(-1);
+    pathing_lanes_[0].gain = 1.0f;
     reverb_ring_prev_l_ = 0.0f;
     reverb_ring_prev_r_ = 0.0f;
     reverb_ring_prev_valid_ = false;
@@ -280,8 +280,10 @@ bool ResonanceStreamPlayback::has_active_tail_residue() const {
         return true;
     if (direct_processor.get_tail_size_samples() > 0)
         return true;
-    if (path_processor.get_tail_size_samples() > 0)
-        return true;
+    for (const PathingLane& lane : pathing_lanes_) {
+        if (lane.processor.get_tail_size_samples() > 0)
+            return true;
+    }
     return false;
 }
 
@@ -1135,6 +1137,11 @@ void ResonancePlayer::_destroy_owned_sources_for_shutdown() {
         idle.epoch = source_lifecycle_epoch_;
         doomed.push_back(idle);
     }
+    for (const int32_t h : {batch_pathing_.handle, batch_pathing_.incoming}) {
+        if (h >= 0)
+            doomed.push_back({h, batch_pathing_epoch_});
+    }
+    batch_pathing_ = PathingSources{};
     std::vector<ResonanceStreamPlayback*> voices;
     internal_copy_internal_playbacks(voices);
     for (ResonanceStreamPlayback* pb : voices) {

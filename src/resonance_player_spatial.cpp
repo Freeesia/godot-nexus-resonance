@@ -366,7 +366,8 @@ ResonanceServer::SourceUpdateParams ResonancePlayer::_build_source_update_params
     params.pathing_probe_batch_handle = pathing_batch;
     params.simulation_active = _source_simulation_wanted();
     params.reflections_enabled_override = c.reflections_enabled;
-    params.pathing_enabled_override = c.pathing_enabled_override;
+    // Fyvem-Change: pathing-batch-select. A pathing-only source carries the pathing.
+    params.pathing_enabled_override = (batch_driven_ && batch_pathing_.handle >= 0) ? 0 : c.pathing_enabled_override;
     params.occlusion_type_override = c.occlusion_type_override;
     params.simulation_occlusion_enabled = c.simulation_occlusion_enabled;
     params.simulation_transmission_enabled = c.simulation_transmission_enabled;
@@ -644,6 +645,12 @@ void ResonancePlayer::_prepare_source_for_simulation(ResonanceServer* srv) {
 }
 
 int32_t ResonancePlayer::_resolve_pathing_probe_batch() {
+    if (batch_driven_ && batch_pathing_batch_ >= 0)
+        return batch_pathing_batch_;
+    return _node_pathing_probe_batch();
+}
+
+int32_t ResonancePlayer::_node_pathing_probe_batch() {
     if (pathing_probe_volume.is_empty())
         return -1;
     Node* node = get_node_or_null(pathing_probe_volume);

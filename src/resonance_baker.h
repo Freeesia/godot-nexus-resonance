@@ -151,6 +151,13 @@ class ResonanceBaker {
                                                int baked_variation, Vector3 endpoint_position, float influence_radius, float neighbor_radius_m,
                                                bool reconstruct_ir, int sampling_rate) const;
 
+    /// Bakes order-0 convolution reverb at the probes of probe_data_res without keeping the batch and returns, per probe in probe order,
+    /// the energy per band (the sum of the omnidirectional channel's bins) and then the reverb time per band baked in probe_data_res.
+    PackedFloat32Array bake_reverb_bands(IPLContext context, IPLScene scene, IPLSceneType scene_type, IPLOpenCLDevice opencl_device,
+                                       IPLRadeonRaysDevice radeon_rays_device, Ref<ResonanceProbeData> probe_data_res,
+                                       float spacing, int num_bounces, int num_rays, int num_threads,
+                                       void (*progress_callback)(float, void*), void* progress_user_data);
+
   private:
     bool _bake_static_endpoint(
         IPLContext context,
