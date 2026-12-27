@@ -1065,3 +1065,64 @@ Dictionary ResonanceBaker::probe_data_query_baked_at_point(IPLContext context, R
     _probe_query_maybe_pack_ir(result, context, accum, ambisonics_order, reconstruct_ir, sampling_rate, total);
     return result;
 }
+
+PackedFloat32Array ResonanceBaker::bake_reverb_bands(IPLContext context, IPLScene scene, IPLSceneType scene_type,
+                                                           IPLOpenCLDevice opencl_device, IPLRadeonRaysDevice radeon_rays_device,
+                                                           Ref<ResonanceProbeData> probe_data_res, float spacing, int num_bounces,
+                                                           int num_rays, int num_threads, void (*progress_callback)(float, void*),
+                                                           void* progress_user_data) {
+    PackedFloat32Array bands;
+    IPLProbeBatch baked = _load_probe_batch_from_resource(context, probe_data_res);
+    if (!baked)
+        return bands;
+    IPLScopedRelease<IPLProbeBatch> baked_guard(baked, iplProbeBatchRelease);
+    const PackedVector3Array probe_positions = probe_data_res->get_probe_positions();
+    IPLProbeBatch batch = nullptr;
+    if (iplProbeBatchCreate(context, &batch) != IPL_STATUS_SUCCESS)
+        return bands;
+    IPLScopedRelease<IPLProbeBatch> batch_guard(batch, iplProbeBatchRelease);
+    for (int i = 0; i < probe_positions.size(); i++) {
+        IPLSphere sphere{};
+        sphere.center = ResonanceUtils::to_ipl_vector3(probe_positions[i]);
+        sphere.radius = resonance::probe_grid_influence_radius(spacing);
+        iplProbeBatchAddProbe(batch, sphere);
+    }
+    iplProbeBatchCommit(batch);
+
+    IPLReflectionsBakeParams params{};
+    _fill_reflections_bake_params(params, scene, batch, scene_type, opencl_device, radeon_rays_device, IPL_BAKEDDATAVARIATION_REVERB,
+                                  num_rays, num_bounces, resonance::kReflectionConvolution, num_threads, 0);
+    // Only the omnidirectional channel is read, so the bake stays at order 0 below the runtime's minimum.
+    params.order = 0;
+    resonance::BakerProgressState bake_progress{};
+    AdapterData adapter = {progress_callback, progress_user_data, &bake_progress};
+    iplReflectionsBakerBake(context, &params, _ipl_progress_adapter, &adapter);
+    IPLBakedDataIdentifier layer_id = _reflections_bake_identifier(IPL_BAKEDDATAVARIATION_REVERB, nullptr, 0.0f);
+    if (!_bake_outcome_ok(batch, layer_id, bake_progress, progress_user_data, "bake_reverb_bands"))
+        return bands;
+
+    IPLEnergyFieldSettings field_settings{};
+    field_settings.duration = resonance::kBakerSimulatedDuration;
+    field_settings.order = 0;
+    IPLEnergyField field = nullptr;
+    if (iplEnergyFieldCreate(context, &field_settings, &field) != IPL_STATUS_SUCCESS)
+        return bands;
+    IPLScopedRelease<IPLEnergyField> field_guard(field, iplEnergyFieldRelease);
+    const IPLint32 bins = iplEnergyFieldGetNumBins(field);
+    constexpr int kStride = resonance::kEnergyFieldDiffuseBands * 2;
+    bands.resize(probe_positions.size() * kStride);
+    float* out = bands.ptrw();
+    for (int i = 0; i < probe_positions.size(); i++) {
+        iplEnergyFieldReset(field);
+        iplProbeBatchGetEnergyField(batch, &layer_id, i, field);
+        for (int b = 0; b < resonance::kEnergyFieldDiffuseBands; b++) {
+            const IPLfloat32* band = iplEnergyFieldGetBand(field, 0, b);
+            double sum = 0.0;
+            for (IPLint32 k = 0; k < bins; k++)
+                sum += band[k];
+            out[i * kStride + b] = static_cast<float>(sum);
+        }
+        iplProbeBatchGetReverb(baked, &layer_id, i, out + i * kStride + resonance::kEnergyFieldDiffuseBands);
+    }
+    return bands;
+}
