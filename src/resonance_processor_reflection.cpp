@@ -134,6 +134,7 @@ void ResonanceReflectionProcessor::cleanup() {
     init_flags = ReflectionInitFlags::NONE;
     convolution_ir_max_samples_ = 0;
     effect_max_ir_samples_ = 0;
+    tail_blocks_left_ = -1;
 }
 
 bool ResonanceReflectionProcessor::process_mix(const IPLAudioBuffer& in_buffer,
@@ -176,6 +177,7 @@ bool ResonanceReflectionProcessor::process_mix(const IPLAudioBuffer& in_buffer,
     iplReflectionEffectApply(reflection_effect, &params,
                              &sa_mono_buffer, &sa_temp_out_buffer, mixer_handle);
     effect_apply_.add(resonance::elapsed_ns(apply_start));
+    tail_blocks_left_ = -1;
     return true;
 }
 
@@ -204,6 +206,7 @@ bool ResonanceReflectionProcessor::process_mix_direct(const IPLAudioBuffer& in_b
     iplReflectionEffectApply(reflection_effect, &params,
                              &sa_mono_buffer, &sa_temp_out_buffer, nullptr);
     effect_apply_.add(resonance::elapsed_ns(apply_start));
+    tail_blocks_left_ = -1;
     return true;
 }
 
@@ -231,24 +234,35 @@ void ResonanceReflectionProcessor::sanitize_reflection_params(IPLReflectionEffec
 void ResonanceReflectionProcessor::reset_effect() {
     if (reflection_effect)
         iplReflectionEffectReset(reflection_effect);
+    tail_blocks_left_ = -1;
 }
 
 int ResonanceReflectionProcessor::get_tail_size_samples() const {
     if (!(init_flags & ReflectionInitFlags::REFLECTIONEFFECT) || !reflection_effect)
         return 0;
+    if (tail_blocks_left_ >= 0)
+        return tail_blocks_left_ * frame_size;
     return iplReflectionEffectGetTailSize(reflection_effect);
 }
 
+// iplReflectionEffectGetTail does not advance the effect's input history, so an Apply after it convolves the old input
+// again and the reflections play once more, one tail length late. Applying silence keeps the history in step.
 IPLAudioEffectState ResonanceReflectionProcessor::tail_apply(IPLReflectionEffectParams* params, IPLReflectionMixer mixer) {
     if (!(init_flags & ReflectionInitFlags::REFLECTIONEFFECT) || !(init_flags & ReflectionInitFlags::BUFFERS) || !reflection_effect || !params)
         return IPL_AUDIOEFFECTSTATE_TAILCOMPLETE;
     sanitize_reflection_params(params);
     if ((params->type == IPL_REFLECTIONEFFECTTYPE_CONVOLUTION || params->type == IPL_REFLECTIONEFFECTTYPE_HYBRID) && !params->ir)
         return IPL_AUDIOEFFECTSTATE_TAILCOMPLETE;
+    if (tail_blocks_left_ < 0)
+        tail_blocks_left_ = (iplReflectionEffectGetTailSize(reflection_effect) + frame_size - 1) / frame_size;
+    if (tail_blocks_left_ == 0)
+        return IPL_AUDIOEFFECTSTATE_TAILCOMPLETE;
+    memset(sa_mono_buffer.data[0], 0, frame_size * sizeof(float));
     const auto tail_start = std::chrono::steady_clock::now();
-    const IPLAudioEffectState state = iplReflectionEffectGetTail(reflection_effect, &sa_temp_out_buffer, mixer);
+    iplReflectionEffectApply(reflection_effect, params, &sa_mono_buffer, &sa_temp_out_buffer, mixer);
     effect_apply_.add(resonance::elapsed_ns(tail_start));
-    return state;
+    --tail_blocks_left_;
+    return tail_blocks_left_ > 0 ? IPL_AUDIOEFFECTSTATE_TAILREMAINING : IPL_AUDIOEFFECTSTATE_TAILCOMPLETE;
 }
 
 IPLAudioEffectState ResonanceReflectionProcessor::tail_apply_direct(IPLReflectionEffectParams* params) {
