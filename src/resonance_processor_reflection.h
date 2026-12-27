@@ -41,6 +41,8 @@ class ResonanceReflectionProcessor {
     /// 0 = no cap. Caps the applied IR length for convolution, hybrid and TAN.
     int convolution_ir_max_samples_ = 0;
     int effect_max_ir_samples_ = 0;
+    /// Tail blocks left since the last Apply with input; -1 until the tail starts.
+    int tail_blocks_left_ = -1;
     ReflectionEffectRecipe recipe_;
     resonance::DurationTotals effect_apply_;
 
@@ -87,7 +89,7 @@ class ResonanceReflectionProcessor {
     int get_tail_size_samples() const;
     void reset_effect();
 
-    /// Time inside iplReflectionEffectApply and iplReflectionEffectGetTail: the sum and the longest single call.
+    /// Time inside iplReflectionEffectApply, input and tail alike: the sum and the longest single call.
     const resonance::DurationTotals& get_effect_apply_times() const { return effect_apply_; }
     void reset_effect_apply_times() { effect_apply_.reset(); }
 
