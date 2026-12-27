@@ -1122,7 +1122,7 @@ class ResonanceServer : public Object {
                                                    int generation_type, float height_above_floor);
     bool bake_manual_grid(const PackedVector3Array& points, Ref<ResonanceProbeData> probe_data_res, float spacing = 2.0f);
     /// Reverb energy and time per probe and band with the bake parameters, as ResonanceBaker::bake_reverb_bands. Empty on failure.
-    PackedFloat32Array bake_reverb_bands(const PackedVector3Array& points, float spacing);
+    PackedFloat32Array bake_reverb_bands(Ref<ResonanceProbeData> data, float spacing);
     /// exclusion_boxes: Array of {xform: Transform3D, size: Vector3}; probes inside them are dropped.
     bool bake_probes_for_volume(const Transform3D& volume_transform, Vector3 extents, float spacing,
                                 int generation_type, float height_above_floor, Ref<ResonanceProbeData> probe_data_res,

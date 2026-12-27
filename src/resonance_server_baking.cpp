@@ -679,15 +679,15 @@ bool ResonanceServer::bake_manual_grid(const PackedVector3Array& points, Ref<Res
     });
 }
 
-PackedFloat32Array ResonanceServer::bake_reverb_bands(const PackedVector3Array& points, float spacing) {
+PackedFloat32Array ResonanceServer::bake_reverb_bands(Ref<ResonanceProbeData> data, float spacing) {
     PackedFloat32Array bands;
-    if (!_ctx() || !scene || points.is_empty())
+    if (!_ctx() || !scene || data.is_null() || data->get_data().is_empty())
         return bands;
     const int nb = _get_bake_num_bounces();
     const int nr = _get_bake_num_rays();
     const int nt = _get_bake_num_threads();
-    _with_bake_scene([this, &points, &bands, spacing, nb, nr, nt](IPLScene bake_scene) {
-        bands = baker.bake_reverb_bands(_ctx(), bake_scene, _tracer_type_for_mesh_operations(), _opencl(), _radeon(), points, spacing, nb, nr, nt, bake_progress_callback, this);
+    _with_bake_scene([this, &data, &bands, spacing, nb, nr, nt](IPLScene bake_scene) {
+        bands = baker.bake_reverb_bands(_ctx(), bake_scene, _tracer_type_for_mesh_operations(), _opencl(), _radeon(), data, spacing, nb, nr, nt, bake_progress_callback, this);
         return !bands.is_empty();
     });
     return bands;

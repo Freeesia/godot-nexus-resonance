@@ -1068,10 +1068,15 @@ Dictionary ResonanceBaker::probe_data_query_baked_at_point(IPLContext context, R
 
 PackedFloat32Array ResonanceBaker::bake_reverb_bands(IPLContext context, IPLScene scene, IPLSceneType scene_type,
                                                            IPLOpenCLDevice opencl_device, IPLRadeonRaysDevice radeon_rays_device,
-                                                           const PackedVector3Array& probe_positions, float spacing, int num_bounces,
+                                                           Ref<ResonanceProbeData> probe_data_res, float spacing, int num_bounces,
                                                            int num_rays, int num_threads, void (*progress_callback)(float, void*),
                                                            void* progress_user_data) {
     PackedFloat32Array bands;
+    IPLProbeBatch baked = _load_probe_batch_from_resource(context, probe_data_res);
+    if (!baked)
+        return bands;
+    IPLScopedRelease<IPLProbeBatch> baked_guard(baked, iplProbeBatchRelease);
+    const PackedVector3Array probe_positions = probe_data_res->get_probe_positions();
     IPLProbeBatch batch = nullptr;
     if (iplProbeBatchCreate(context, &batch) != IPL_STATUS_SUCCESS)
         return bands;
@@ -1086,7 +1091,7 @@ PackedFloat32Array ResonanceBaker::bake_reverb_bands(IPLContext context, IPLScen
 
     IPLReflectionsBakeParams params{};
     _fill_reflections_bake_params(params, scene, batch, scene_type, opencl_device, radeon_rays_device, IPL_BAKEDDATAVARIATION_REVERB,
-                                  num_rays, num_bounces, resonance::kReflectionHybrid, num_threads, 0);
+                                  num_rays, num_bounces, resonance::kReflectionConvolution, num_threads, 0);
     // Only the omnidirectional channel is read, so the bake stays at order 0 below the runtime's minimum.
     params.order = 0;
     resonance::BakerProgressState bake_progress{};
@@ -1117,7 +1122,7 @@ PackedFloat32Array ResonanceBaker::bake_reverb_bands(IPLContext context, IPLScen
                 sum += band[k];
             out[i * kStride + b] = static_cast<float>(sum);
         }
-        iplProbeBatchGetReverb(batch, &layer_id, i, out + i * kStride + resonance::kEnergyFieldDiffuseBands);
+        iplProbeBatchGetReverb(baked, &layer_id, i, out + i * kStride + resonance::kEnergyFieldDiffuseBands);
     }
     return bands;
 }

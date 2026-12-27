@@ -470,7 +470,7 @@ void ResonanceServer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("generate_probes_scene_aware", "volume_transform", "extents", "spacing", "generation_type", "height_above_floor"),
                          &ResonanceServer::generate_probes_scene_aware, DEFVAL(1), DEFVAL(1.5));
     ClassDB::bind_method(D_METHOD("bake_manual_grid", "pts", "dat", "spacing"), &ResonanceServer::bake_manual_grid, DEFVAL(2.0));
-    ClassDB::bind_method(D_METHOD("bake_reverb_bands", "pts", "spacing"), &ResonanceServer::bake_reverb_bands);
+    ClassDB::bind_method(D_METHOD("bake_reverb_bands", "dat", "spacing"), &ResonanceServer::bake_reverb_bands);
     ClassDB::bind_method(D_METHOD("set_listener_reverb", "enabled", "reverb_type"), &ResonanceServer::set_listener_reverb);
     ClassDB::bind_method(D_METHOD("set_bake_params", "params"), &ResonanceServer::set_bake_params);
     ClassDB::bind_method(D_METHOD("set_bake_static_scene_asset", "p_asset"), &ResonanceServer::set_bake_static_scene_asset);
