@@ -21,6 +21,7 @@
 #include <godot_cpp/variant/vector3.hpp>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <phonon.h>
 #include <thread>
 #include <unordered_map>
@@ -717,6 +718,9 @@ class ResonanceServer : public Object {
     static std::atomic<bool> is_shutting_down_flag;
     /// Set through all of _shutdown_steam_audio, reinit included, so the audio thread stops using IPL first.
     std::atomic<bool> ipl_teardown_active_{false};
+    // load_probe_batch may run on any thread. _shutdown_steam_audio waits here for the loads in flight; a load that
+    // starts after ipl_teardown_active_ is set returns -1.
+    std::shared_mutex probe_batch_load_mutex_;
 
     /// For shutdown, where is_shutting_down makes destroy_source_handle a no-op.
     void _destroy_source_handle_under_simulation_lock(resonance::SimulationAccess access, int32_t handle);
