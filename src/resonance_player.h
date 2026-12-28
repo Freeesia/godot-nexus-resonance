@@ -346,6 +346,8 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     void _remember_audio_thread();
     void _apply_reflections_wet(ResonanceServer* srv, bool& out_reverb_to_player, float& out_dbg_reverb);
     float _apply_pathing_wet(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs);
+    // Fyvem-Change: pathing-occluded-share. The pathing mix scaled by the occluded share of the direct path.
+    float _pathing_level() const;
     bool _apply_pathing_lane(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs, PathingLane& lane, float gain,
                              float& out_dbg);
     void _process_passthrough_block();

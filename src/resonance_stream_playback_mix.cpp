@@ -368,10 +368,17 @@ void ResonanceStreamPlayback::_apply_reflections_wet(ResonanceServer* srv, bool&
     owner->reflection_try_apply(this, out_reverb_to_player, out_dbg_reverb);
 }
 
+// Fyvem-Change: pathing-occluded-share. Steam Audio's pathing also renders the path along the line of sight, so a
+// visible source played the direct sound twice (the direct effect and the pathing). The direct effect carries the visible
+// share (params_current.occlusion, 1 = line of sight) and pathing carries the rest.
+float ResonanceStreamPlayback::_pathing_level() const {
+    return params_current.pathing_mix_level * (1.0f - std::clamp(params_current.occlusion, 0.0f, 1.0f));
+}
+
 float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs) {
     // A mix of 0 still runs the path effect on silence so the ramp stays continuous for unmute.
     if (!srv || !srv->is_pathing_enabled() || !params_current.enable_reverb) {
-        prev_pathing_mix_level_ = params_current.pathing_mix_level;
+        prev_pathing_mix_level_ = _pathing_level();
         return 0.0f;
     }
 
@@ -411,7 +418,7 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
     }
     if (!applied)
         return 0.0f;
-    prev_pathing_mix_level_ = params_current.pathing_mix_level;
+    prev_pathing_mix_level_ = _pathing_level();
     srv->record_pathing_player_applied();
     return dbg_path;
 }
@@ -473,7 +480,7 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
     if (sa_path_out_buffer.data[1])
         memset(sa_path_out_buffer.data[1], 0, frame_size_ * sizeof(float));
     lane.processor.process(sa_in_buffer, path_params, sa_path_out_buffer, prev_pathing_mix_level_ * lane.gain,
-                           params_current.pathing_mix_level * gain);
+                           _pathing_level() * gain);
 
     float path_sum_sq = 0.0f;
     for (int i = 0; i < frame_size_; i++) {
