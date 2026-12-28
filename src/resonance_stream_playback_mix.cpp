@@ -210,6 +210,18 @@ void ResonanceStreamPlayback::_init_wet_effects(ResonanceServer* srv) {
     // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
     if (resonance::voice_needs_reverb_decoder(true, srv->get_source_reflection_type()))
         mixer_processor.initialize(context, current_sample_rate, frame_size_, order);
+    // Fyvem-Change: source-reflection-late-send. The per-source convolution IR is capped at convolution_ir_max_samples.
+    if (srv->get_source_reflection_type() == resonance::kReflectionConvolution) {
+        const int full = static_cast<int>(srv->get_realtime_simulation_duration() * static_cast<float>(current_sample_rate));
+        const int cap = srv->get_convolution_ir_max_samples();
+        const int delay = std::max(1, cap > 0 ? std::min(cap, full) : full);
+        late_send_l_.assign(static_cast<size_t>(delay), 0.0f);
+        late_send_r_.assign(static_cast<size_t>(delay), 0.0f);
+        late_send_out_l_.assign(static_cast<size_t>(frame_size_), 0.0f);
+        late_send_out_r_.assign(static_cast<size_t>(frame_size_), 0.0f);
+        late_send_pos_ = 0;
+        late_send_gain_ = 0.0f;
+    }
     wet_effects_initialized_ = true;
 }
 
@@ -335,8 +347,46 @@ void ResonanceStreamPlayback::_write_output_block(const float* left, const float
         }
         return;
     }
+    if (params_current.late_reverb_send) {
+        _write_late_reverb_send(left, right);
+        return;
+    }
+    if (late_send_gain_ != 0.0f) {
+        // Left the late send: the delayed samples are old by the time the source returns.
+        std::fill(late_send_l_.begin(), late_send_l_.end(), 0.0f);
+        std::fill(late_send_r_.begin(), late_send_r_.end(), 0.0f);
+        late_send_gain_ = 0.0f;
+    }
     output_ring_reverb_l.write(left, frame_size_);
     output_ring_reverb_r.write(right, frame_size_);
+}
+
+// Fyvem-Change: source-reflection-late-send. An exponential decay with reverb time T keeps exp(-13.8 t / T) of its energy
+// after t, so the send delayed by the IR length t has the amplitude exp(-6.9 t / T), on the listener reverb's mid band.
+void ResonanceStreamPlayback::_write_late_reverb_send(const float* left, const float* right) {
+    const int delay = static_cast<int>(late_send_l_.size());
+    if (delay == 0 || static_cast<int>(late_send_out_l_.size()) < frame_size_)
+        return;
+    float target = late_send_gain_;
+    if (ResonanceServer* srv = ResonanceServer::get_singleton()) {
+        IPLReflectionEffectParams listener{};
+        if (srv->fetch_reverb_params(srv->get_listener_reverb_source_handle(), listener, nullptr) &&
+            listener.reverbTimes[1] > 0.0f) {
+            const float t = static_cast<float>(delay) / static_cast<float>(current_sample_rate);
+            target = std::exp(-6.9078f * t / listener.reverbTimes[1]);
+        }
+    }
+    for (int i = 0; i < frame_size_; ++i) {
+        const float g = late_send_gain_ + (target - late_send_gain_) * static_cast<float>(i + 1) / static_cast<float>(frame_size_);
+        late_send_out_l_[static_cast<size_t>(i)] = late_send_l_[static_cast<size_t>(late_send_pos_)] * g;
+        late_send_out_r_[static_cast<size_t>(i)] = late_send_r_[static_cast<size_t>(late_send_pos_)] * g;
+        late_send_l_[static_cast<size_t>(late_send_pos_)] = left[i];
+        late_send_r_[static_cast<size_t>(late_send_pos_)] = right[i];
+        late_send_pos_ = late_send_pos_ + 1 == delay ? 0 : late_send_pos_ + 1;
+    }
+    late_send_gain_ = target;
+    output_ring_reverb_l.write(late_send_out_l_.data(), frame_size_);
+    output_ring_reverb_r.write(late_send_out_r_.data(), frame_size_);
 }
 
 void ResonanceStreamPlayback::_apply_reflections_wet(ResonanceServer* srv, bool& out_reverb_to_player,
