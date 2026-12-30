@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <godot_cpp/classes/audio_server.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -1029,8 +1030,22 @@ bool ResonanceServer::is_source_spatial_output_ready(int32_t handle) const {
     if (!is_initialized())
         return true;
     const bool has_simulated_source = handle >= 0 && handle < kMaxCacheHandles;
+    // [Fyvem] first-pathing-gate
+    if (has_simulated_source && source_table_.is_direct_ready(handle) && _first_pathing_wanted(handle))
+        return false;
     return resonance::spatial_output_gate_allows(is_spatial_audio_output_ready(), has_simulated_source,
                                                  has_simulated_source && source_table_.is_direct_ready(handle));
+}
+
+// [Fyvem] first-pathing-gate: an occluded source is heard mostly through its paths, so its onset waits for the first one.
+// The wait is bounded because a pathing pass can be skipped or fail.
+bool ResonanceServer::_first_pathing_wanted(int32_t handle) const {
+    if (!source_table_.is_first_pathing_pending(handle))
+        return false;
+    const uint64_t created = source_created_msec_[static_cast<size_t>(handle)].load(std::memory_order_acquire);
+    if (Time::get_singleton()->get_ticks_msec() - created >= kFirstPathingWaitMsec)
+        return false;
+    return const_cast<ResonanceServer*>(this)->get_source_occlusion_data(handle).occlusion < 1.0f;
 }
 
 void ResonanceServer::arm_spatial_audio_output_gate() {

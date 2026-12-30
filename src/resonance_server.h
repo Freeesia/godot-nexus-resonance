@@ -559,6 +559,9 @@ class ResonanceServer : public Object {
     };
     std::array<std::array<CachedOcclusionData, kMaxCacheHandles>, kCacheSlots> occlusion_cache_{};
     std::atomic<int> occlusion_cache_front_{0};
+    static constexpr uint64_t kFirstPathingWaitMsec = 100;
+    std::array<std::atomic<uint64_t>, kMaxCacheHandles> source_created_msec_{};
+    bool _first_pathing_wanted(int32_t handle) const;
     uint32_t occlusion_cache_epoch_[kCacheSlots] = {1, 1};
 
     // When both are needed: phonon_context_exclusive_mutex_ before simulation_mutex. The bake takes it exclusive
