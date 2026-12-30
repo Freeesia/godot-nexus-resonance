@@ -325,7 +325,8 @@ void ResonanceStream::set_base_stream(const Ref<AudioStream>& p_stream) { base_s
 Ref<AudioStreamPlayback> ResonanceStream::_instantiate_playback() const {
     // Animation audio tracks use AudioStreamPolyphonic. Wrapping it in ResonanceStreamPlayback crashes on
     // Windows before playback starts, so it plays natively without Steam Audio.
-    if (base_stream.is_valid() && base_stream->is_class("AudioStreamPolyphonic")) {
+    // Fyvem-Change: batch-polyphonic. A batch-driven player is never an animation track, so its voices are wrapped.
+    if (base_stream.is_valid() && base_stream->is_class("AudioStreamPolyphonic") && !(stream_owner_ && stream_owner_->is_batch_driven())) {
         return base_stream->instantiate_playback();
     }
     Ref<ResonanceStreamPlayback> playback;
