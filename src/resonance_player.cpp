@@ -325,7 +325,8 @@ void ResonanceStream::set_base_stream(const Ref<AudioStream>& p_stream) { base_s
 Ref<AudioStreamPlayback> ResonanceStream::_instantiate_playback() const {
     // Animation audio tracks use AudioStreamPolyphonic. Wrapping it in ResonanceStreamPlayback crashes on
     // Windows before playback starts, so it plays natively without Steam Audio.
-    if (base_stream.is_valid() && base_stream->is_class("AudioStreamPolyphonic")) {
+    // Fyvem-Change: batch-polyphonic. A batch-driven player is never an animation track, so its voices are wrapped.
+    if (base_stream.is_valid() && base_stream->is_class("AudioStreamPolyphonic") && !(stream_owner_ && stream_owner_->is_batch_driven())) {
         return base_stream->instantiate_playback();
     }
     Ref<ResonanceStreamPlayback> playback;
@@ -973,7 +974,8 @@ int32_t ResonancePlayer::_create_simulation_source(ResonanceServer* srv) {
         return -1;
     const float eff_radius = _config_float("source_radius", 1.0f);
     const int pathing_override = _config_int("pathing_enabled_override", -1);
-    return srv->create_source_handle(_source_position(), eff_radius, get_path(), pathing_override);
+    // Batch-driven players come and go with each sound, so their pathing warnings are not kept per node path.
+    return srv->create_source_handle(_source_position(), eff_radius, batch_driven_ ? String() : String(get_path()), pathing_override);
 }
 
 bool ResonancePlayer::_source_simulation_wanted() const {

@@ -52,7 +52,8 @@ bool ResonanceServer::_tick_schedule_simulation(float delta, const std::vector<i
     }
     if (resonance::simulator_supports_pathing_run(pathing_enabled, simulator_created_with_pathing_) && output_reverb &&
         _any_source_has_pathing_outputs(handles) &&
-        (pathing_sim_interval <= 0.0f || pathing_interval_elapsed >= pathing_sim_interval)) {
+        (pathing_sim_interval <= 0.0f || pathing_interval_elapsed >= pathing_sim_interval ||
+         std::any_of(handles.begin(), handles.end(), [this](int32_t h) { return source_table_.is_first_pathing_pending(h); }))) {
         pathing_interval_elapsed = 0.0f;
         pathing_sim_heavy_requested.store(true, std::memory_order_release);
     }

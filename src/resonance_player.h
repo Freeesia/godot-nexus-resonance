@@ -713,6 +713,13 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int8_t batch_source_reflections_ = -1;
     /// set_pathing_probe_batch (Fyvem-Change: pathing-batch-select). -1 = the batch of pathing_probe_volume.
     int32_t batch_pathing_probe_batch_ = -1;
+    /// set_transmission_floor (Fyvem-Change: far-transmission-floor).
+    Vector3 batch_tx_floor_;
+    float batch_tx_floor_start_ = 0.0f;
+    float batch_tx_floor_end_ = 0.0f;
+    Vector3 _batch_tx_floor(float p_distance) const;
+    /// Every push of the playback parameters calls it: full, throttled, and on start.
+    void _raise_to_batch_tx_floor(float p_distance, float& r_low, float& r_mid, float& r_high) const;
     /// After the first batch change a pathing-only source carries the pathing (batch_pathing_.handle); -1 = source_handle.
     /// A change adds an incoming pathing-only source on the new batch; once it has pathing results the voices fade to it
     /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing).
@@ -976,6 +983,9 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// does not send to the shared listener reverb. Batch-driven players only.
     void set_source_reflections(bool p_enabled);
     void set_pathing_probe_batch(int32_t p_handle);
+    /// Lower limits of the low, mid and high transmission of the direct path. They fade in between p_start and p_end
+    /// (distance to the listener, m), so a loud source is not lost behind many buildings. Batch-driven players only.
+    void set_transmission_floor(const Vector3& p_bands, float p_start, float p_end);
     /// Linear direct gain at the listener (volume, distance attenuation, occlusion and mid-band transmission) of the last
     /// batch tick; 0 while not playing or before the source exists.
     float internal_get_batch_direct_gain() const { return batch_direct_gain_; }
