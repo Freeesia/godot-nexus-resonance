@@ -226,6 +226,7 @@ void ResonanceStreamPlayback::_init_wet_effects(ResonanceServer* srv) {
         late_send_out_r_.assign(static_cast<size_t>(frame_size_), 0.0f);
         late_send_pos_ = 0;
         late_send_gain_ = 0.0f;
+        late_send_share_ = -1.0f;
     }
     wet_effects_initialized_ = true;
 }
@@ -352,15 +353,19 @@ void ResonanceStreamPlayback::_write_output_block(const float* left, const float
         }
         return;
     }
-    if (params_current.late_reverb_send) {
-        _write_late_reverb_send(left, right);
+    // Fyvem-Change: reflection-fade. Mix the late and the plain send over a few blocks when the source gains or loses its own reflections.
+    const float target = params_current.late_reverb_send ? 1.0f : 0.0f;
+    const float start = late_send_share_ < 0.0f ? target : late_send_share_;
+    late_send_share_ = start + std::clamp(target - start, -1.0f / resonance::kSpatialCrossfadeBlocks, 1.0f / resonance::kSpatialCrossfadeBlocks);
+    if (start > 0.0f || late_send_share_ > 0.0f) {
+        _write_late_reverb_send(left, right, start);
+        if (late_send_share_ == 0.0f) {
+            // Left the late send: the delayed samples are old by the time the source returns.
+            std::fill(late_send_l_.begin(), late_send_l_.end(), 0.0f);
+            std::fill(late_send_r_.begin(), late_send_r_.end(), 0.0f);
+            late_send_gain_ = 0.0f;
+        }
         return;
-    }
-    if (late_send_gain_ != 0.0f) {
-        // Left the late send: the delayed samples are old by the time the source returns.
-        std::fill(late_send_l_.begin(), late_send_l_.end(), 0.0f);
-        std::fill(late_send_r_.begin(), late_send_r_.end(), 0.0f);
-        late_send_gain_ = 0.0f;
     }
     output_ring_reverb_l.write(left, frame_size_);
     output_ring_reverb_r.write(right, frame_size_);
@@ -368,7 +373,7 @@ void ResonanceStreamPlayback::_write_output_block(const float* left, const float
 
 // Fyvem-Change: source-reflection-late-send. An exponential decay with reverb time T keeps exp(-13.8 t / T) of its energy
 // after t, so the send delayed by the IR length t has the amplitude exp(-6.9 t / T), on the listener reverb's mid band.
-void ResonanceStreamPlayback::_write_late_reverb_send(const float* left, const float* right) {
+void ResonanceStreamPlayback::_write_late_reverb_send(const float* left, const float* right, float start_share) {
     const int delay = static_cast<int>(late_send_l_.size());
     if (delay == 0 || static_cast<int>(late_send_out_l_.size()) < frame_size_)
         return;
@@ -383,8 +388,9 @@ void ResonanceStreamPlayback::_write_late_reverb_send(const float* left, const f
     }
     for (int i = 0; i < frame_size_; ++i) {
         const float g = late_send_gain_ + (target - late_send_gain_) * static_cast<float>(i + 1) / static_cast<float>(frame_size_);
-        late_send_out_l_[static_cast<size_t>(i)] = late_send_l_[static_cast<size_t>(late_send_pos_)] * g;
-        late_send_out_r_[static_cast<size_t>(i)] = late_send_r_[static_cast<size_t>(late_send_pos_)] * g;
+        const float w = start_share + (late_send_share_ - start_share) * static_cast<float>(i + 1) / static_cast<float>(frame_size_);
+        late_send_out_l_[static_cast<size_t>(i)] = w * late_send_l_[static_cast<size_t>(late_send_pos_)] * g + (1.0f - w) * left[i];
+        late_send_out_r_[static_cast<size_t>(i)] = w * late_send_r_[static_cast<size_t>(late_send_pos_)] * g + (1.0f - w) * right[i];
         late_send_l_[static_cast<size_t>(late_send_pos_)] = left[i];
         late_send_r_[static_cast<size_t>(late_send_pos_)] = right[i];
         late_send_pos_ = late_send_pos_ + 1 == delay ? 0 : late_send_pos_ + 1;

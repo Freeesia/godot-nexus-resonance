@@ -236,6 +236,8 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     std::vector<float> late_send_out_r_;
     int late_send_pos_ = 0;
     float late_send_gain_ = 0.0f;
+    /// Fyvem-Change: reflection-fade. Share of the late send at the end of the last block; -1 before the first block.
+    float late_send_share_ = -1.0f;
 
     // One IPL frame per channel: frame_size_ samples, at most kMaxAudioFrameSize.
     std::vector<float> temp_process_buffer_l;
@@ -378,7 +380,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     void _retain_source_for_main(int32_t handle);
     void _release_retained_source();
     void _write_output_block(const float* left, const float* right);
-    void _write_late_reverb_send(const float* left, const float* right);
+    void _write_late_reverb_send(const float* left, const float* right, float start_share);
     void _add_reverb_to_output(IPLAudioBuffer* reverb_buf, float refl_mix,
                                const IPLCoordinateSpace3& listener_coords, bool apply_reverb_binaural);
     void _write_output_rings_folded(); // Folds sa_final_mix_buffer down to stereo; clobbers temp_process_buffer_*
