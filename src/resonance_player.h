@@ -102,6 +102,9 @@ struct PlaybackParameters {
 
     /// Copy the final output into the send ring that the ResonanceReverbOutput child plays on the reverb bus.
     bool reverb_send = false;
+    /// Fyvem-Change: source-reflection-late-send. Per-source convolution reflections render the start of the IR, so the
+    /// send starts after the IR length and carries only the late share of the listener reverb's energy.
+    bool late_reverb_send = false;
 
     /// Direct effect: 0 = freq-independent transmission, 1 = freq-dependent (3-band).
     int direct_effect_transmission_type = 0;
@@ -218,6 +221,13 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     RingBuffer<float> output_ring_r;
     RingBuffer<float> output_ring_reverb_l;
     RingBuffer<float> output_ring_reverb_r;
+    // Fyvem-Change: source-reflection-late-send. Delay of the per-source IR length and the delayed block.
+    std::vector<float> late_send_l_;
+    std::vector<float> late_send_r_;
+    std::vector<float> late_send_out_l_;
+    std::vector<float> late_send_out_r_;
+    int late_send_pos_ = 0;
+    float late_send_gain_ = 0.0f;
 
     // One IPL frame per channel: frame_size_ samples, at most kMaxAudioFrameSize.
     std::vector<float> temp_process_buffer_l;
@@ -346,6 +356,8 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     void _remember_audio_thread();
     void _apply_reflections_wet(ResonanceServer* srv, bool& out_reverb_to_player, float& out_dbg_reverb);
     float _apply_pathing_wet(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs);
+    // Fyvem-Change: pathing-occluded-share. The pathing mix scaled by the occluded share of the direct path.
+    float _pathing_level() const;
     bool _apply_pathing_lane(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs, PathingLane& lane, float gain,
                              float& out_dbg);
     void _process_passthrough_block();
@@ -354,6 +366,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     void _retain_source_for_main(int32_t handle);
     void _release_retained_source();
     void _write_output_block(const float* left, const float* right);
+    void _write_late_reverb_send(const float* left, const float* right);
     void _add_reverb_to_output(IPLAudioBuffer* reverb_buf, float refl_mix,
                                const IPLCoordinateSpace3& listener_coords, bool apply_reverb_binaural);
     void _write_output_rings_folded(); // Folds sa_final_mix_buffer down to stereo; clobbers temp_process_buffer_*

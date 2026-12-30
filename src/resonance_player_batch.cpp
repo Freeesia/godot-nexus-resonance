@@ -334,9 +334,15 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
         _build_playback_params(listener_pos, listener_orient, attenuation, dist, effective_source_pos, occ_val, tx_low, tx_mid,
                                tx_high, directivity_val, air_abs, has_reverb, direct_enabled, reverb_enabled);
     new_params.virtualized = voice_virtual_state_.virtualized;
-    // Per-source reflections carry their own tail, so the source leaves the shared listener reverb.
-    if (batch_source_reflections_ == 1)
-        new_params.reverb_send = false;
+    // Per-source hybrid reflections carry their own tail, so the source leaves the shared listener reverb.
+    // Fyvem-Change: source-reflection-late-send. Per-source convolution reflections end at the IR length and the shared
+    // listener reverb carries the rest.
+    if (batch_source_reflections_ == 1) {
+        if (srv->get_source_reflection_type() == resonance::kReflectionConvolution)
+            new_params.late_reverb_send = true;
+        else
+            new_params.reverb_send = false;
+    }
 
     const bool initialized = srv->is_initialized();
     for (ResonanceStreamPlayback* pb : batch_bound_voices_) {
