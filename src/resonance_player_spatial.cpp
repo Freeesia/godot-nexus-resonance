@@ -814,9 +814,11 @@ void ResonancePlayer::_apply_playback_coeff_refresh_from_simulation(ResonanceSer
 
     PlaybackParameters patched = last_pushed_playback_params_;
     patched.occlusion = occ_val;
-    patched.transmission[0] = tx_low;
-    patched.transmission[1] = tx_mid;
-    patched.transmission[2] = tx_high;
+    // Fyvem-Change: far-transmission-floor. Distance of the last full update, as with the attenuation.
+    const Vector3 tx_floor = _batch_tx_floor(patched.distance);
+    patched.transmission[0] = std::max(tx_low, tx_floor.x);
+    patched.transmission[1] = std::max(tx_mid, tx_floor.y);
+    patched.transmission[2] = std::max(tx_high, tx_floor.z);
     patched.directivity_value = directivity_val;
 
     patched.wet_occlusion_factor = 1.0f;
