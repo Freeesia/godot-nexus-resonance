@@ -488,6 +488,9 @@ void ResonancePlayer::set_source_reflections(bool p_enabled) {
 void ResonancePlayer::set_pathing_probe_batch(int32_t p_handle) {
     ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_pathing_probe_batch: the player must be batch_driven.");
     batch_pathing_probe_batch_ = p_handle < 0 ? -1 : p_handle;
+    // Before the first update of the source there is nothing to fade from. Fyvem-Change: pathing-batch-select.
+    if (source_handle < 0)
+        batch_pathing_batch_ = batch_pathing_probe_batch_;
 }
 
 void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) {
