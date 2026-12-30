@@ -718,6 +718,7 @@ void ResonancePlayer::_apply_playback_params_from_simulation(ResonanceServer* sr
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
+    _raise_to_batch_tx_floor(dist, tx_low, tx_mid, tx_high); // Fyvem-Change: far-transmission-floor.
 
     // Peek first to avoid fetch cost; fetch only when worker cache has no reverb hint yet.
     IPLReflectionEffectParams ignored_params{};
@@ -815,10 +816,10 @@ void ResonancePlayer::_apply_playback_coeff_refresh_from_simulation(ResonanceSer
     PlaybackParameters patched = last_pushed_playback_params_;
     patched.occlusion = occ_val;
     // Fyvem-Change: far-transmission-floor. Distance of the last full update, as with the attenuation.
-    const Vector3 tx_floor = _batch_tx_floor(patched.distance);
-    patched.transmission[0] = std::max(tx_low, tx_floor.x);
-    patched.transmission[1] = std::max(tx_mid, tx_floor.y);
-    patched.transmission[2] = std::max(tx_high, tx_floor.z);
+    _raise_to_batch_tx_floor(patched.distance, tx_low, tx_mid, tx_high);
+    patched.transmission[0] = tx_low;
+    patched.transmission[1] = tx_mid;
+    patched.transmission[2] = tx_high;
     patched.directivity_value = directivity_val;
 
     patched.wet_occlusion_factor = 1.0f;

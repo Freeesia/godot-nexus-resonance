@@ -718,6 +718,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     float batch_tx_floor_start_ = 0.0f;
     float batch_tx_floor_end_ = 0.0f;
     Vector3 _batch_tx_floor(float p_distance) const;
+    /// Every push of the playback parameters calls it: full, throttled, and on start.
+    void _raise_to_batch_tx_floor(float p_distance, float& r_low, float& r_mid, float& r_high) const;
     /// After the first batch change a pathing-only source carries the pathing (batch_pathing_.handle); -1 = source_handle.
     /// A change adds an incoming pathing-only source on the new batch; once it has pathing results the voices fade to it
     /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing).

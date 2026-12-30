@@ -311,10 +311,7 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
-    const Vector3 tx_floor = _batch_tx_floor(dist);
-    tx_low = std::max(tx_low, tx_floor.x);
-    tx_mid = std::max(tx_mid, tx_floor.y);
-    tx_high = std::max(tx_high, tx_floor.z);
+    _raise_to_batch_tx_floor(dist, tx_low, tx_mid, tx_high);
 
     IPLReflectionEffectParams ignored_params{};
     bool has_reverb = srv->peek_reverb_params_likely_available(source_handle);
@@ -511,6 +508,13 @@ Vector3 ResonancePlayer::_batch_tx_floor(float p_distance) const {
         return Vector3();
     const float t = CLAMP((p_distance - batch_tx_floor_start_) / (batch_tx_floor_end_ - batch_tx_floor_start_), 0.0f, 1.0f);
     return batch_tx_floor_ * (t * t * (3.0f - 2.0f * t));
+}
+
+void ResonancePlayer::_raise_to_batch_tx_floor(float p_distance, float& r_low, float& r_mid, float& r_high) const {
+    const Vector3 floor = _batch_tx_floor(p_distance);
+    r_low = std::max(r_low, floor.x);
+    r_mid = std::max(r_mid, floor.y);
+    r_high = std::max(r_high, floor.z);
 }
 
 void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) {
