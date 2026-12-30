@@ -973,7 +973,8 @@ int32_t ResonancePlayer::_create_simulation_source(ResonanceServer* srv) {
         return -1;
     const float eff_radius = _config_float("source_radius", 1.0f);
     const int pathing_override = _config_int("pathing_enabled_override", -1);
-    return srv->create_source_handle(_source_position(), eff_radius, get_path(), pathing_override);
+    // Batch-driven players come and go with each sound, so their pathing warnings are not kept per node path.
+    return srv->create_source_handle(_source_position(), eff_radius, batch_driven_ ? String() : String(get_path()), pathing_override);
 }
 
 bool ResonancePlayer::_source_simulation_wanted() const {

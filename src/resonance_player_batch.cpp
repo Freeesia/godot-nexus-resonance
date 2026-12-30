@@ -240,6 +240,7 @@ float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
     float tx_mid = (c.transmission_input == 1) ? CLAMP(c.transmission_mid, 0.0f, 1.0f) : occ_data.transmission[1];
     if (c.transmission_input == 0 && !c.simulation_transmission_enabled)
         tx_mid = 1.0f;
+    tx_mid = std::max(tx_mid, _batch_tx_floor(batch_pose_.origin.distance_to(listener_pos)).y);
     return cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation * (occ + (1.0f - occ) * tx_mid);
 }
 
@@ -310,6 +311,10 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
+    const Vector3 tx_floor = _batch_tx_floor(dist);
+    tx_low = std::max(tx_low, tx_floor.x);
+    tx_mid = std::max(tx_mid, tx_floor.y);
+    tx_high = std::max(tx_high, tx_floor.z);
 
     IPLReflectionEffectParams ignored_params{};
     bool has_reverb = srv->peek_reverb_params_likely_available(source_handle);
@@ -491,6 +496,21 @@ void ResonancePlayer::set_pathing_probe_batch(int32_t p_handle) {
     // Before the first update of the source there is nothing to fade from. Fyvem-Change: pathing-batch-select.
     if (source_handle < 0)
         batch_pathing_batch_ = batch_pathing_probe_batch_;
+}
+
+void ResonancePlayer::set_transmission_floor(const Vector3& p_bands, float p_start, float p_end) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_transmission_floor: the player must be batch_driven.");
+    ERR_FAIL_COND_MSG(p_end <= p_start, "ResonancePlayer.set_transmission_floor: end must be greater than start.");
+    batch_tx_floor_ = p_bands;
+    batch_tx_floor_start_ = p_start;
+    batch_tx_floor_end_ = p_end;
+}
+
+Vector3 ResonancePlayer::_batch_tx_floor(float p_distance) const {
+    if (batch_tx_floor_end_ <= batch_tx_floor_start_)
+        return Vector3();
+    const float t = CLAMP((p_distance - batch_tx_floor_start_) / (batch_tx_floor_end_ - batch_tx_floor_start_), 0.0f, 1.0f);
+    return batch_tx_floor_ * (t * t * (3.0f - 2.0f * t));
 }
 
 void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) {
