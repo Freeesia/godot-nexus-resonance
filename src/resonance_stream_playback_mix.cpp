@@ -666,8 +666,13 @@ void ResonanceStreamPlayback::_process_steam_audio_block() {
         band_slot_.consume();
         const resonance::BandGains& bands = band_slot_.front();
         const float rate = static_cast<float>(current_sample_rate);
-        band_direct_eq_.process(sa_direct_out_buffer.data, direct_out_channels_, frame_size_, bands.direct, rate);
-        band_indirect_eq_.process(sa_in_buffer.data, 2, frame_size_, bands.indirect, rate);
+        if (direct_out_channels_ == 2) {
+            resonance::BandEq::process_stereo_pair(band_direct_eq_, sa_direct_out_buffer.data, bands.direct, band_indirect_eq_,
+                                                   sa_in_buffer.data, bands.indirect, frame_size_, rate);
+        } else {
+            band_direct_eq_.process(sa_direct_out_buffer.data, direct_out_channels_, frame_size_, bands.direct, rate);
+            band_indirect_eq_.process(sa_in_buffer.data, 2, frame_size_, bands.indirect, rate);
+        }
         stage_clock.lap(instrumentation_block_stages_, resonance::BlockStage::Direct);
 
         _apply_reflections_wet(srv, reverb_to_player_output, dbg_reverb);

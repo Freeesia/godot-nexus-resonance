@@ -33,7 +33,22 @@ class BandEq {
 
     void process(float* const* channels, int channel_count, int frames, const BandDecibels& target_db, float mix_rate);
 
+    /// Runs two cascades on two channels each. Same output as two process calls; the four channels are filtered together.
+    static void process_stereo_pair(BandEq& first, float* const* first_channels, const BandDecibels& first_db, BandEq& second,
+                                    float* const* second_channels, const BandDecibels& second_db, int frames, float mix_rate);
+
   private:
+    /// Channels filtered together in one SIMD register.
+    static constexpr int kLanes = 4;
+    struct Lane {
+        BandEq* eq;
+        int channel;
+        float* samples;
+    };
+    static void filter_lanes(const Lane* lanes, int lane_count, int frames);
+    /// Moves the filter gains by one block. Returns false when the cascade has nothing to do.
+    bool advance(int frames, const BandDecibels& target_db, float mix_rate);
+
     struct Section {
         float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
     };
