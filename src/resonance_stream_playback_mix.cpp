@@ -45,6 +45,11 @@ using namespace godot;
 
 namespace {
 
+// Fyvem-Change: no-debug-meters. Per-sample signal levels are only read by the debug overlays.
+bool signal_meters_enabled(const ResonanceServer* srv) {
+    return srv->is_debug_occlusion_enabled() || srv->is_debug_reflections_enabled();
+}
+
 /// Godot does not apply the AudioStreamPlayer3D volume to a GDExtension playback's _mix output,
 /// so min(volume_db, max_db) scales the input before Steam Audio.
 float owner_effective_volume_linear(const ResonancePlayer* owner) {
@@ -532,16 +537,18 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
     lane.processor.process(sa_in_buffer, path_params, sa_path_out_buffer, prev_pathing_mix_level_ * lane.gain,
                            _pathing_level() * gain);
 
-    float path_sum_sq = 0.0f;
-    for (int i = 0; i < frame_size_; i++) {
-        const float pl = sa_path_out_buffer.data[0][i];
-        const float pr = sa_path_out_buffer.data[1][i];
-        path_sum_sq += pl * pl + pr * pr;
+    if (signal_meters_enabled(srv)) {
+        float path_sum_sq = 0.0f;
+        for (int i = 0; i < frame_size_; i++) {
+            const float pl = sa_path_out_buffer.data[0][i];
+            const float pr = sa_path_out_buffer.data[1][i];
+            path_sum_sq += pl * pl + pr * pr;
+        }
+        const float path_out_rms =
+            (frame_size_ > 0) ? std::sqrt(path_sum_sq / (2.0f * static_cast<float>(frame_size_))) : 0.0f;
+        instrumentation_last_pathing_out_rms.store(path_out_rms, std::memory_order_relaxed);
+        out_dbg = std::max(out_dbg, resonance::sanitize_audio_float(std::clamp(path_out_rms, 0.0f, 1.0f)));
     }
-    const float path_out_rms =
-        (frame_size_ > 0) ? std::sqrt(path_sum_sq / (2.0f * static_cast<float>(frame_size_))) : 0.0f;
-    instrumentation_last_pathing_out_rms.store(path_out_rms, std::memory_order_relaxed);
-    out_dbg = std::max(out_dbg, resonance::sanitize_audio_float(std::clamp(path_out_rms, 0.0f, 1.0f)));
     for (int i = 0; i < frame_size_; i++) {
         if (sa_final_mix_buffer.data[0])
             sa_final_mix_buffer.data[0][i] += sa_path_out_buffer.data[0][i];
@@ -628,6 +635,7 @@ void ResonanceStreamPlayback::_process_steam_audio_block() {
         input_started = true;
     stage_clock.lap(instrumentation_block_stages_, resonance::BlockStage::Input);
 
+    const bool meters = signal_meters_enabled(srv);
     if (current_source_handle < 0) {
         _process_passthrough_block();
         stage_clock.lap(instrumentation_block_stages_, resonance::BlockStage::Direct);
@@ -672,22 +680,24 @@ void ResonanceStreamPlayback::_process_steam_audio_block() {
         }
         prev_direct_weight = target_direct;
 
-        double sum_sq_direct = 0.0;
-        int direct_samples = 0;
-        for (int c = 0; c < direct_out_channels_; c++) {
-            const float* ch = (sa_direct_out_buffer.data) ? sa_direct_out_buffer.data[c] : nullptr;
-            if (!ch)
-                continue;
-            for (int i = 0; i < frame_size_; i++) {
-                const float s = resonance::sanitize_audio_float(ch[i]);
-                sum_sq_direct += static_cast<double>(s) * static_cast<double>(s);
+        if (meters) {
+            double sum_sq_direct = 0.0;
+            int direct_samples = 0;
+            for (int c = 0; c < direct_out_channels_; c++) {
+                const float* ch = (sa_direct_out_buffer.data) ? sa_direct_out_buffer.data[c] : nullptr;
+                if (!ch)
+                    continue;
+                for (int i = 0; i < frame_size_; i++) {
+                    const float s = resonance::sanitize_audio_float(ch[i]);
+                    sum_sq_direct += static_cast<double>(s) * static_cast<double>(s);
+                }
+                direct_samples += frame_size_;
             }
-            direct_samples += frame_size_;
-        }
-        if (direct_samples > 0) {
-            const double mean_sq = sum_sq_direct / static_cast<double>(direct_samples);
-            dbg_direct = resonance::sanitize_audio_float(static_cast<float>(std::sqrt(std::max(0.0, mean_sq))));
-            dbg_direct = std::clamp(dbg_direct, 0.0f, 1.0f);
+            if (direct_samples > 0) {
+                const double mean_sq = sum_sq_direct / static_cast<double>(direct_samples);
+                dbg_direct = resonance::sanitize_audio_float(static_cast<float>(std::sqrt(std::max(0.0, mean_sq))));
+                dbg_direct = std::clamp(dbg_direct, 0.0f, 1.0f);
+            }
         }
 
         for (int c = 0; c < direct_out_channels_; c++) {
@@ -722,17 +732,19 @@ void ResonanceStreamPlayback::_process_steam_audio_block() {
             sa_final_mix_buffer.data[c][i] = std::clamp(sa_final_mix_buffer.data[c][i], -1.0f, 1.0f);
     }
 
-    float sum_sq = 0.0f;
-    for (int i = 0; i < frame_size_; i++) {
-        float l = 0.0f;
-        float r = 0.0f;
-        downmix_multichannel_sample(sa_final_mix_buffer.data, direct_out_channels_, i, l, r);
-        sum_sq += l * l + r * r;
+    if (meters) {
+        float sum_sq = 0.0f;
+        for (int i = 0; i < frame_size_; i++) {
+            float l = 0.0f;
+            float r = 0.0f;
+            downmix_multichannel_sample(sa_final_mix_buffer.data, direct_out_channels_, i, l, r);
+            sum_sq += l * l + r * r;
+        }
+        float rms = (frame_size_ > 0) ? std::sqrt(sum_sq / (2.0f * static_cast<float>(frame_size_))) : 0.0f;
+        instrumentation_last_output_rms_q8.store((uint32_t)(rms * 256.0f), std::memory_order_relaxed);
+        if (current_source_handle >= 0 && rms < resonance::kInstrumentationSilentBlockThreshold)
+            instrumentation_silent_output_blocks.fetch_add(1, std::memory_order_relaxed);
     }
-    float rms = (frame_size_ > 0) ? std::sqrt(sum_sq / (2.0f * static_cast<float>(frame_size_))) : 0.0f;
-    instrumentation_last_output_rms_q8.store((uint32_t)(rms * 256.0f), std::memory_order_relaxed);
-    if (current_source_handle >= 0 && rms < resonance::kInstrumentationSilentBlockThreshold)
-        instrumentation_silent_output_blocks.fetch_add(1, std::memory_order_relaxed);
 
     _write_output_rings_folded();
 

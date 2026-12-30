@@ -285,6 +285,7 @@ void ResonanceServer::_push_listener_reverb_source_pose() {
     params.source_up = ResonanceUtils::to_godot_vector3(listener.up);
     params.reflections_enabled_override = 1;
     params.baked_data_variation = resonance::listener_reverb_baked_data_variation(listener_reverb_type_);
-    if (resonance::fmod_source_sync_should_enqueue_on_try_update_failure(try_update_source(handle, params)))
+    // Fyvem-Change: direct-pass-interval. The reverb uses no direct output; scheduling one here would run it every frame.
+    if (resonance::fmod_source_sync_should_enqueue_on_try_update_failure(try_update_source(handle, params, false)))
         enqueue_source_update(handle, params);
 }

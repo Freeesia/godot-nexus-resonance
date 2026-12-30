@@ -1264,8 +1264,9 @@ class ResonanceServer : public Object {
     void tick(float delta);
     /// Same as enqueue_source_update().
     void update_source(int32_t handle, const SourceUpdateParams& params);
-    /// Applies at once if simulation_mutex is free, else returns false.
-    bool try_update_source(int32_t handle, const SourceUpdateParams& params);
+    /// Applies at once if simulation_mutex is free, else returns false. Without schedule_direct the next scheduled direct
+    /// pass picks the inputs up (Fyvem-Change: direct-pass-interval).
+    bool try_update_source(int32_t handle, const SourceUpdateParams& params, bool schedule_direct = true);
     /// Latest update per handle wins.
     void enqueue_source_update(int32_t handle, const SourceUpdateParams& params);
     /// Uses try_lock; if the worker holds the lock the updates stay queued and the worker drains them.
