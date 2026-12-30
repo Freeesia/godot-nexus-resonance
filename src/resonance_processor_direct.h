@@ -56,6 +56,8 @@ class ResonanceDirectProcessor {
     IPLAudioBuffer internal_mono_buffer{};
     IPLAudioBuffer internal_direct_output{}; // kept apart from the Apply input, as in the Steam Audio reference
     IPLAudioBuffer internal_ambi_buffer{};
+    /// Fyvem-Change: spatial-crossfade. The other renderer's output while the two are mixed.
+    IPLAudioBuffer internal_crossfade_out{};
     /// Binaural effects write stereo here first; copied to FL/FR when output layout has >2 channels.
     IPLAudioBuffer internal_binaural_stereo_out{};
     /// HOA encode + binaural output, blended with the plain binaural output by spatial_blend.
@@ -67,6 +69,11 @@ class ResonanceDirectProcessor {
     float last_spatial_blend = 1.0f;
     bool last_use_ambisonics_encode_path = false;
     bool last_use_binaural = true;
+
+    // Fyvem-Change: spatial-crossfade. Share of the binaural output at the end of the last block; -1 before the first block.
+    float binaural_weight_ = -1.0f;
+    // Level panning gains at the end of the last block; -1 = start at the current direction.
+    float level_pan_[2] = {-1.0f, -1.0f};
 
     DirectInitFlags init_flags = DirectInitFlags::NONE;
     int frame_size = resonance::kGodotDefaultFrameSize;
@@ -105,6 +112,7 @@ class ResonanceDirectProcessor {
         bool apply_directivity,
         bool apply_effect,
         bool use_binaural,
+        bool level_panning,
         int transmission_type,
         bool hrtf_interpolation_bilinear,
         float spatial_blend,
@@ -136,6 +144,8 @@ class ResonanceDirectProcessor {
     void swap_in_hrtf_bound_effects_while_audio_idle(HrtfBoundEffects& effects);
     void apply_spatialization(const IPLVector3& dir, const IPLAudioBuffer& direct_out, IPLAudioBuffer& out,
                               bool use_ambi_path, bool use_binaural, bool hrtf_bilinear, float spatial_blend);
+    /// Fyvem-Change: spatial-crossfade. Level difference between the ears only; neither ear goes silent.
+    void apply_level_panning(const IPLVector3& dir, const IPLAudioBuffer& direct_out, IPLAudioBuffer& out);
     /// End of stream only: drains the binaural and HOA tails via GetTail, never Apply.
     bool apply_spatialization_tail(IPLAudioBuffer& out);
     void copy_binaural_stereo_to_output(IPLAudioBuffer& out);

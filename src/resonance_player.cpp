@@ -214,12 +214,14 @@ void ResonanceStreamPlayback::_start(double from_pos) {
 void ResonanceStreamPlayback::_reset_voice_dsp_state() {
     prev_direct_weight = 0.0f;
     prev_conv_reflections_mix_level_ = 0.0f;
+    reflections_fed_ = false;
     prev_parametric_reflections_mix_level_ = 0.0f;
     prev_pathing_mix_level_ = 0.0f;
     // Shared reflection stays armed. Resetting it would cut the previous voice's tail.
     for (PathingLane& lane : pathing_lanes_)
-        lane.reset(-1);
+        lane.reset(-1, false);
     pathing_lanes_[0].gain = 1.0f;
+    pathing_binaural_weight_ = -1.0f;
     reverb_ring_prev_l_ = 0.0f;
     reverb_ring_prev_r_ = 0.0f;
     reverb_ring_prev_valid_ = false;
@@ -1313,7 +1315,7 @@ void ResonancePlayer::reflection_round_enter(ResonanceStreamPlayback* voice) {
         refl_round_closer_ = voice;
 }
 
-void ResonancePlayer::reflection_round_add(ResonanceStreamPlayback* voice) {
+void ResonancePlayer::reflection_round_add(ResonanceStreamPlayback* voice, bool fade_out) {
     if (!voice || !shared_reflection_inited_ || !shared_refl_accum_.data)
         return;
     if (!voice->params_current.enable_reverb)
@@ -1334,7 +1336,7 @@ void ResonancePlayer::reflection_round_add(ResonanceStreamPlayback* voice) {
     }
     refl_round_have_dry_ = true;
     refl_round_wet_occ_ = voice->params_current.wet_occlusion_factor;
-    refl_round_mix_ = voice->params_current.reflections_mix_level;
+    refl_round_mix_ = fade_out ? 0.0f : voice->params_current.reflections_mix_level;
     refl_round_eq_[0] = voice->params_current.reflections_eq[0];
     refl_round_eq_[1] = voice->params_current.reflections_eq[1];
     refl_round_eq_[2] = voice->params_current.reflections_eq[2];

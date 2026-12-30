@@ -81,6 +81,11 @@ void ResonanceDirectProcessor::initialize(IPLContext p_context, int p_sample_rat
         cleanup();
         return;
     }
+    if (iplAudioBufferAllocate(context, 2, frame_size, &internal_crossfade_out) != IPL_STATUS_SUCCESS || !internal_crossfade_out.data) {
+        ResonanceLog::error("DirectProcessor: Crossfade buffer allocation failed.");
+        cleanup();
+        return;
+    }
     init_flags |= DirectInitFlags::BUFFERS;
 
     ResonanceLog::info("DirectProcessor initialized successfully.");
@@ -130,6 +135,10 @@ void ResonanceDirectProcessor::cleanup() {
         iplAudioBufferFree(context, &internal_hoa_stereo_scratch);
     }
     memset(&internal_mono_buffer, 0, sizeof(internal_mono_buffer));
+    if (context && internal_crossfade_out.data != nullptr) {
+        iplAudioBufferFree(context, &internal_crossfade_out);
+    }
+    memset(&internal_crossfade_out, 0, sizeof(internal_crossfade_out));
     memset(&internal_direct_output, 0, sizeof(internal_direct_output));
     memset(&internal_ambi_buffer, 0, sizeof(internal_ambi_buffer));
     memset(&internal_hoa_stereo_scratch, 0, sizeof(internal_hoa_stereo_scratch));
@@ -325,6 +334,7 @@ void ResonanceDirectProcessor::process(
     float attenuation, float occlusion, const float* transmission, const float* air_absorption, bool apply_air_absorption,
     float directivity_value, bool apply_directivity, bool apply_effect,
     bool use_binaural,
+    bool level_panning,
     int transmission_type,
     bool hrtf_interpolation_bilinear,
     float spatial_blend,
@@ -435,8 +445,55 @@ void ResonanceDirectProcessor::process(
     last_use_ambisonics_encode_path = ambisonics_route;
     last_use_binaural = use_binaural;
 
-    apply_spatialization(local_dir, internal_direct_output, out_buffer, ambisonics_route, use_binaural,
-                         hrtf_interpolation_bilinear, spatial_blend);
+    // Fyvem-Change: spatial-crossfade. A voice that starts or stops using HRTF renders both ways and mixes them over
+    // resonance::kSpatialCrossfadeBlocks, so the switch neither clicks nor steps in level.
+    const float target = use_binaural ? 1.0f : 0.0f;
+    const float start = binaural_weight_ < 0.0f || out_buffer.numChannels != 2 ? target : binaural_weight_;
+    const float end = start + std::clamp(target - start, -1.0f / resonance::kSpatialCrossfadeBlocks, 1.0f / resonance::kSpatialCrossfadeBlocks);
+    const bool from_binaural = start > 0.0f || end > 0.0f;
+    const bool from_panning = start < 1.0f || end < 1.0f;
+    binaural_weight_ = end;
+    if (start == 0.0f && from_binaural) {
+        if (binaural_effect)
+            iplBinauralEffectReset(binaural_effect);
+        if (ambisonics_route)
+            iplAmbisonicsBinauralEffectReset(ambisonics_binaural_effect);
+    }
+    if (from_binaural)
+        apply_spatialization(local_dir, internal_direct_output, out_buffer, ambisonics_route, true, hrtf_interpolation_bilinear, spatial_blend);
+    if (!from_panning) {
+        level_pan_[0] = -1.0f;
+        return;
+    }
+    IPLAudioBuffer& panned = from_binaural ? internal_crossfade_out : out_buffer;
+    if (level_panning)
+        apply_level_panning(local_dir, internal_direct_output, panned);
+    else
+        apply_spatialization(local_dir, internal_direct_output, panned, ambisonics_route, false, hrtf_interpolation_bilinear, spatial_blend);
+    if (from_binaural) {
+        const float step = (end - start) / static_cast<float>(frame_size);
+        for (int c = 0; c < 2; c++) {
+            for (int i = 0; i < frame_size; i++) {
+                const float w = start + step * static_cast<float>(i + 1);
+                out_buffer.data[c][i] = w * out_buffer.data[c][i] + (1.0f - w) * panned.data[c][i];
+            }
+        }
+    }
+}
+
+void ResonanceDirectProcessor::apply_level_panning(const IPLVector3& dir, const IPLAudioBuffer& direct_out, IPLAudioBuffer& out) {
+    const float target[2] = {resonance::kLevelPanCenter - resonance::kLevelPanSide * dir.x,
+                             resonance::kLevelPanCenter + resonance::kLevelPanSide * dir.x};
+    const bool first = level_pan_[0] < 0.0f;
+    for (int c = 0; c < out.numChannels; c++) {
+        if (c >= 2) {
+            memset(out.data[c], 0, frame_size * sizeof(float));
+            continue;
+        }
+        memcpy(out.data[c], direct_out.data[0], frame_size * sizeof(float));
+        resonance::apply_volume_ramp(first ? target[c] : level_pan_[c], target[c], frame_size, out.data[c]);
+        level_pan_[c] = target[c];
+    }
 }
 
 void ResonanceDirectProcessor::clear_surround_tail_after_direct_stereo_effect(IPLAudioBuffer& out, const IPLAudioBuffer* stereo_effect_destination) {
@@ -728,6 +785,8 @@ bool ResonanceDirectProcessor::process_tail(IPLAudioBuffer& out_buffer) {
 }
 
 void ResonanceDirectProcessor::reset_for_new_playback() {
+    binaural_weight_ = -1.0f;
+    level_pan_[0] = -1.0f;
     if (direct_effect)
         iplDirectEffectReset(direct_effect);
     if (binaural_effect)

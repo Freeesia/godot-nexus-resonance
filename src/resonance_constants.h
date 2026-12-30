@@ -169,6 +169,17 @@ using AudioBands3 = std::array<float, kReverbBandCount>;
 constexpr float kPathEQCoeffMin = 1e-6f;
 constexpr float kPathEQCoeffMax = 1.0f;
 
+/// Fyvem-Change: spatial-crossfade. Length of a switch between HRTF and panning.
+constexpr int kSpatialCrossfadeBlocks = 4;
+/// Gain of each ear = center +- side * (rightward share of the direction). Fitted to the levels of the bundled HRTF for a 440 Hz tone.
+constexpr float kLevelPanCenter = 0.8f;
+constexpr float kLevelPanSide = 0.25f;
+
+/// Fyvem-Change: pathing-skip-silent. A pathing level below this (-80 dB) counts as 0.
+constexpr float kPathingSilentLevel = 1e-4f;
+/// Blocks of silence that flush the path effect's EQ and HRTF history.
+constexpr int kPathingSilentTailBlocks = 4;
+
 /// Linear RMS below which an output block counts as silent in dropout stats.
 constexpr float kInstrumentationSilentBlockThreshold = 0.0001f;
 /// Matches the perspective_correction_factor property hint.
