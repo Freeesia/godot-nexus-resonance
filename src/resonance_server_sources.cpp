@@ -200,7 +200,7 @@ void ResonanceServer::update_source(int32_t handle, const SourceUpdateParams& pa
     enqueue_source_update(handle, params);
 }
 
-bool ResonanceServer::try_update_source(int32_t handle, const SourceUpdateParams& params) {
+bool ResonanceServer::try_update_source(int32_t handle, const SourceUpdateParams& params, bool schedule_direct) {
     if (handle < 0)
         return false;
     std::unique_lock<std::mutex> lock(simulation_mutex, std::defer_lock);
@@ -214,7 +214,7 @@ bool ResonanceServer::try_update_source(int32_t handle, const SourceUpdateParams
         return false;
     _update_source_internal(access, src, handle, params);
     iplSourceRelease(&src);
-    if (handle >= 0 && handle < kMaxCacheHandles &&
+    if (schedule_direct && handle >= 0 && handle < kMaxCacheHandles &&
         source_table_.takes_part_in(resonance::SourcePass::kDirect, handle)) {
         _arm_phonon_direct_after_inline_inputs();
     }

@@ -492,6 +492,7 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
         p = PathingSources{};
         batch_pathing_batch_ = batch_pathing_probe_batch_;
         batch_pathing_epoch_ = epoch;
+        batch_pathing_sent_[0].handle = batch_pathing_sent_[1].handle = -1;
     }
     if (p.incoming < 0 && batch_pathing_probe_batch_ != batch_pathing_batch_) {
         if (!srv->is_pathing_enabled()) {
@@ -502,6 +503,7 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
             if (p.incoming >= 0) {
                 batch_pathing_incoming_batch_ = batch_pathing_probe_batch_;
                 batch_pathing_incoming_ready_ = false;
+                batch_pathing_sent_[1].handle = -1;
                 p.weight = 0.0f;
                 // The pathing uses the distance model of source_handle (_setup_attenuation).
                 const AttenuationSetupCache& a = attenuation_setup_cache_;
@@ -529,6 +531,7 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
             if (p.handle >= 0)
                 srv->destroy_source_handle(p.handle);
             p.handle = p.incoming;
+            batch_pathing_sent_[0] = batch_pathing_sent_[1];
             batch_pathing_batch_ = batch_pathing_incoming_batch_;
             p.incoming = -1;
             p.weight = 0.0f;
@@ -550,6 +553,7 @@ void ResonancePlayer::_batch_release_pathing(ResonanceServer* srv) {
     }
     batch_pathing_ = PathingSources{};
     batch_pathing_batch_ = batch_pathing_probe_batch_;
+    batch_pathing_sent_[0].handle = batch_pathing_sent_[1].handle = -1;
     _batch_publish_pathing();
 }
 
@@ -570,10 +574,16 @@ void ResonancePlayer::_batch_send_pathing_update(ResonanceServer* srv, int32_t p
     params.reflections_enabled_override = 0;
     params.simulation_occlusion_enabled = false;
     params.simulation_transmission_enabled = false;
+    // Fyvem-Change: direct-pass-interval. An unchanged update would still make the worker run a direct pass.
+    SentPathingUpdate& sent = batch_pathing_sent_[p_handle == batch_pathing_.incoming ? 1 : 0];
+    if (sent.handle == p_handle && same_source_update(params, sent.params))
+        return;
     if (srv->uses_batch_source_updates())
         srv->enqueue_source_update(p_handle, params);
-    else
-        srv->try_update_source(p_handle, params);
+    else if (!srv->try_update_source(p_handle, params))
+        return;
+    sent.handle = p_handle;
+    sent.params = params;
 }
 
 PackedFloat32Array ResonanceServer::get_batch_direct_gains() const {

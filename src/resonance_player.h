@@ -708,6 +708,12 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int32_t batch_pathing_incoming_batch_ = -1;
     bool batch_pathing_incoming_ready_ = false;
     uint32_t batch_pathing_epoch_ = 0;
+    /// Last update sent to the pathing-only sources (0 = handle, 1 = incoming).
+    struct SentPathingUpdate {
+        int32_t handle = -1;
+        ResonanceServer::SourceUpdateParams params{};
+    };
+    SentPathingUpdate batch_pathing_sent_[2];
     static constexpr double kPathingFadeSec = 0.5;
     float batch_direct_gain_ = 0.0f;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
