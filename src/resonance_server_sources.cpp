@@ -12,6 +12,7 @@
 #include "resonance_utils.h"
 #include <cstdint>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <mutex>
 #include <vector>
 
@@ -108,8 +109,10 @@ int32_t ResonanceServer::create_source_handle(Vector3 pos, float radius, const S
     }
     const bool attach_pathing = resonance::source_sim_pathing_enabled(
         pathing_enabled_override, pathing_enabled, output_reverb_enabled.load(std::memory_order_acquire));
-    if (handle < kMaxCacheHandles)
+    if (handle < kMaxCacheHandles) {
         _retire_reflection_ir_for_handle(handle);
+        source_created_msec_[static_cast<size_t>(handle)].store(Time::get_singleton()->get_ticks_msec(), std::memory_order_release);
+    }
     SourceUpdateParams initial = _default_new_source_params();
     initial.position = pos;
     initial.radius = radius;
