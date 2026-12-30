@@ -80,6 +80,7 @@ struct PlaybackParameters {
     Vector3 source_position = Vector3(0, 0, 0); // World space
     bool use_binaural = true;
     /// Fyvem-Change: spatial-crossfade. Without use_binaural, pan by level only: the output is headphones and this voice opted out of HRTF.
+    /// Also set with use_binaural, so the crossfade back to HRTF starts from the same panning.
     bool level_panning = false;
     float spatial_blend = 1.0f;         // 0 = unspatialized, 1 = fully spatialized
     bool use_ambisonics_encode = false; // Encode the point source to Ambisonics before binaural
