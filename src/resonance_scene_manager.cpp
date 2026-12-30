@@ -485,6 +485,7 @@ void ResonanceSceneManager::clear_static_scenes(IPLScene scene, RayTraceDebugCon
             if (m && sub) {
                 iplStaticMeshRemove(m, sub);
                 iplStaticMeshRelease(&m);
+                iplSceneCommit(sub);
             }
             m = nullptr;
         }

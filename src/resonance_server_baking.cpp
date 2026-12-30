@@ -185,6 +185,8 @@ void ResonanceServer::_release_static_pack_assume_locked(RuntimeStaticPack& pack
     if (pack.mesh_in_sub && pack.sub_scene) {
         iplStaticMeshRemove(pack.mesh_in_sub, pack.sub_scene);
         iplStaticMeshRelease(&pack.mesh_in_sub);
+        // Steam Audio 4.8.1 leaks an Embree mesh destroyed with its scene. The commit destroys it while the scene is alive.
+        iplSceneCommit(pack.sub_scene);
     }
     pack.mesh_in_sub = nullptr;
     if (pack.sub_scene) {
@@ -522,6 +524,7 @@ void ResonanceServer::_release_bake_scene_scratch(BakeSceneScratch& scratch) {
         if (m && sub) {
             iplStaticMeshRemove(m, sub);
             iplStaticMeshRelease(&m);
+            iplSceneCommit(sub);
         }
         m = nullptr;
     }
