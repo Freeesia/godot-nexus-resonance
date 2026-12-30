@@ -666,8 +666,13 @@ void ResonanceStreamPlayback::_process_steam_audio_block() {
         band_slot_.consume();
         const resonance::BandGains& bands = band_slot_.front();
         const float rate = static_cast<float>(current_sample_rate);
-        band_direct_eq_.process(sa_direct_out_buffer.data, direct_out_channels_, frame_size_, bands.direct, rate);
-        band_indirect_eq_.process(sa_in_buffer.data, 2, frame_size_, bands.indirect, rate);
+        if (direct_out_channels_ == 2) {
+            resonance::BandEq::process_stereo_pair(band_direct_eq_, sa_direct_out_buffer.data, bands.direct, band_indirect_eq_,
+                                                   sa_in_buffer.data, bands.indirect, frame_size_, rate);
+        } else {
+            band_direct_eq_.process(sa_direct_out_buffer.data, direct_out_channels_, frame_size_, bands.direct, rate);
+            band_indirect_eq_.process(sa_in_buffer.data, 2, frame_size_, bands.indirect, rate);
+        }
         stage_clock.lap(instrumentation_block_stages_, resonance::BlockStage::Direct);
 
         _apply_reflections_wet(srv, reverb_to_player_output, dbg_reverb);
@@ -1129,13 +1134,7 @@ int32_t ResonanceStreamPlayback::_mix_drain_zero_input_tails(AudioFrame* buffer,
 
     int available = (int)output_ring_l.get_available_read();
     int to_copy = (frames < available) ? frames : available;
-    for (int i = 0; i < to_copy; i++) {
-        float l, r;
-        output_ring_l.read(&l, 1);
-        output_ring_r.read(&r, 1);
-        buffer[i].left = l;
-        buffer[i].right = r;
-    }
+    _read_output_rings(buffer, to_copy);
     if (to_copy < frames) {
         resonance::pad_output_with_cosine_underrun_fade(buffer, frames, to_copy, last_mix_out_l_, last_mix_out_r_,
                                                         last_mix_out_valid_);
@@ -1221,6 +1220,26 @@ void ResonanceStreamPlayback::_mix_ingest_decoder_samples(const Vector2* src_ptr
                                                                   srv->is_source_spatial_output_ready(current_source_handle)))
         return;
 
+    // The rings take whole chunks: one sample at a time costs a call and a division each.
+    constexpr int kChunk = 256;
+    float chunk_l[kChunk];
+    float chunk_r[kChunk];
+    int chunk_count = 0;
+    const auto flush = [&]() {
+        const int fits = std::min(chunk_count, static_cast<int>(input_ring_l.get_available_write()));
+        input_ring_l.write(chunk_l, fits);
+        input_ring_r.write(chunk_r, fits);
+        if (fits < chunk_count)
+            instrumentation_input_dropped.fetch_add(chunk_count - fits, std::memory_order_relaxed);
+        chunk_count = 0;
+    };
+    const auto push = [&](float l, float r) {
+        chunk_l[chunk_count] = l;
+        chunk_r[chunk_count] = r;
+        if (++chunk_count == kChunk)
+            flush();
+    };
+
     int dec_i = 0;
     const bool eos_input_tail = samples_read > 0 && !base_playing;
     const int eos_taper_w =
@@ -1235,39 +1254,22 @@ void ResonanceStreamPlayback::_mix_ingest_decoder_samples(const Vector2* src_ptr
             const float g_am = resonance::eos_input_end_am_gain(dec_i, samples_read, eos_taper_w);
             const float l = (src_ptr[dec_i].x * g + input_ring_tail_l_ * (1.0f - g)) * g_am;
             const float r = (src_ptr[dec_i].y * g + input_ring_tail_r_ * (1.0f - g)) * g_am;
-            if (input_ring_l.get_available_write() > 0) {
-                input_ring_l.write(&l, 1);
-                input_ring_r.write(&r, 1);
-            } else {
-                instrumentation_input_dropped.fetch_add(1, std::memory_order_relaxed);
-            }
+            push(l, r);
         }
     }
     for (; dec_i < samples_read; dec_i++) {
         const float g_am = resonance::eos_input_end_am_gain(dec_i, samples_read, eos_taper_w);
         float l = src_ptr[dec_i].x * g_am;
         float r = src_ptr[dec_i].y * g_am;
-        if (input_ring_l.get_available_write() > 0) {
-            input_ring_l.write(&l, 1);
-            input_ring_r.write(&r, 1);
-        } else {
-            instrumentation_input_dropped.fetch_add(1, std::memory_order_relaxed);
-        }
+        push(l, r);
     }
     // Pad short callbacks so the rings keep feeding whole blocks. Live input fades the last sample to zero;
     // end of stream pads zeros because eos_input_end_am_gain already tapered the real samples.
     if (samples_read < frames) {
         const int pad_n = frames - samples_read;
         if (eos_input_tail) {
-            for (int i = samples_read; i < frames; i++) {
-                float z = 0.0f;
-                if (input_ring_l.get_available_write() > 0) {
-                    input_ring_l.write(&z, 1);
-                    input_ring_r.write(&z, 1);
-                } else {
-                    instrumentation_input_dropped.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
+            for (int i = samples_read; i < frames; i++)
+                push(0.0f, 0.0f);
         } else {
             const float last_l = src_ptr[samples_read - 1].x;
             const float last_r = src_ptr[samples_read - 1].y;
@@ -1276,15 +1278,11 @@ void ResonanceStreamPlayback::_mix_ingest_decoder_samples(const Vector2* src_ptr
                 const float fade = resonance::linear_pad_fade_hold_to_zero(k, pad_n);
                 float l = last_l * fade;
                 float r = last_r * fade;
-                if (input_ring_l.get_available_write() > 0) {
-                    input_ring_l.write(&l, 1);
-                    input_ring_r.write(&r, 1);
-                } else {
-                    instrumentation_input_dropped.fetch_add(1, std::memory_order_relaxed);
-                }
+                push(l, r);
             }
         }
     }
+    flush();
 
     if (samples_read > 0) {
         input_ring_tail_l_ = src_ptr[samples_read - 1].x;
@@ -1318,6 +1316,21 @@ void ResonanceStreamPlayback::_mix_pump_available_steam_blocks() {
         instrumentation_pump_cap_reached.fetch_add(1, std::memory_order_relaxed);
 }
 
+void ResonanceStreamPlayback::_read_output_rings(AudioFrame* buffer, int count) {
+    constexpr int kChunk = 256;
+    float l[kChunk];
+    float r[kChunk];
+    for (int done = 0; done < count; done += kChunk) {
+        const int n = std::min(kChunk, count - done);
+        output_ring_l.read(l, n);
+        output_ring_r.read(r, n);
+        for (int i = 0; i < n; i++) {
+            buffer[done + i].left = l[i];
+            buffer[done + i].right = r[i];
+        }
+    }
+}
+
 void ResonanceStreamPlayback::_mix_emit_output_frames(AudioFrame* buffer, int32_t frames, bool count_underrun) {
     // Always report frames produced so AudioServer does not detach before wet-tail drain.
     int available = (int)output_ring_l.get_available_read();
@@ -1326,14 +1339,7 @@ void ResonanceStreamPlayback::_mix_emit_output_frames(AudioFrame* buffer, int32_
         instrumentation_output_underrun.fetch_add((uint64_t)(frames - valid_copy), std::memory_order_relaxed);
     }
 
-    for (int i = 0; i < valid_copy; i++) {
-        float l = 0.0f;
-        float r = 0.0f;
-        output_ring_l.read(&l, 1);
-        output_ring_r.read(&r, 1);
-        buffer[i].left = l;
-        buffer[i].right = r;
-    }
+    _read_output_rings(buffer, valid_copy);
 
     ResonanceServer* srv = ResonanceServer::get_singleton();
     bool holding_decode = false;

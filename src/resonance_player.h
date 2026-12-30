@@ -386,6 +386,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     int32_t _mix_virtualized(AudioFrame* buffer, int32_t frames, float rate_scale,
                              const Ref<AudioStreamPlayback>& base);
     void _reset_voice_dsp_state();
+    void _read_output_rings(AudioFrame* buffer, int count);
     /// Always fills `frames`; an underrun fades out from the last sample.
     void _mix_emit_output_frames(AudioFrame* buffer, int32_t frames, bool count_underrun);
 

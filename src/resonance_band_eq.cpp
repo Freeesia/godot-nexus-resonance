@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <cmath>
 
+#if defined(_M_X64) || defined(__SSE2__)
+#define RESONANCE_BAND_EQ_SSE
+#include <emmintrin.h>
+#endif
+
 namespace resonance {
 
 namespace {
@@ -114,10 +119,7 @@ void solve_band_filters(const BandDecibels& target_db, float mix_rate, BandDecib
         gains_db[m] = static_cast<float>(gains[m]);
 }
 
-void BandEq::process(float* const* channels, int channel_count, int frames, const BandDecibels& target_db,
-                     float mix_rate) {
-    if (frames <= 0)
-        return;
+bool BandEq::advance(int frames, const BandDecibels& target_db, float mix_rate) {
     const float alpha = 1.0f - std::exp(-static_cast<float>(frames) / (mix_rate * 0.05f));
     bool active = false;
     for (int m = 0; m < kEqBands; ++m) {
@@ -132,41 +134,102 @@ void BandEq::process(float* const* channels, int channel_count, int frames, cons
                         static_cast<float>(c.a1), static_cast<float>(c.a2)};
         active |= current_db_[m] != 0.0f;
     }
-    if (!active) {
-        // A cascade that came back to 0 dB starts again from rest, so its old memory cannot click later.
-        if (filtering_) {
-            state_ = {};
-            filtering_ = false;
+    // A cascade that came back to 0 dB starts again from rest, so its old memory cannot click later.
+    if (!active && filtering_)
+        state_ = {};
+    filtering_ = active;
+    return active;
+}
+
+void BandEq::filter_lanes(const Lane* lanes, int lane_count, int frames) {
+    // Unused lanes keep zero coefficients and stay silent.
+    alignas(16) float b0[kEqBands][kLanes] = {}, b1[kEqBands][kLanes] = {}, b2[kEqBands][kLanes] = {}, a1[kEqBands][kLanes] = {},
+                      a2[kEqBands][kLanes] = {}, z1[kEqBands][kLanes] = {}, z2[kEqBands][kLanes] = {};
+    for (int l = 0; l < lane_count; ++l) {
+        const BandEq& eq = *lanes[l].eq;
+        for (int m = 0; m < kEqBands; ++m) {
+            const Section& s = eq.sections_[m];
+            b0[m][l] = s.b0;
+            b1[m][l] = s.b1;
+            b2[m][l] = s.b2;
+            a1[m][l] = s.a1;
+            a2[m][l] = s.a2;
+            z1[m][l] = eq.state_[lanes[l].channel][m][0];
+            z2[m][l] = eq.state_[lanes[l].channel][m][1];
         }
-        return;
     }
-    filtering_ = true;
     // Sample-outer, band-inner: the eight recurrences are independent, so the CPU overlaps them.
-    const int count = std::min(channel_count, kMaxChannels);
-    for (int ch = 0; ch < count; ++ch) {
-        float* x = channels[ch];
-        if (!x)
-            continue;
-        auto& z = state_[ch];
-        for (int i = 0; i < frames; ++i) {
-            float v = x[i];
-            for (int m = 0; m < kEqBands; ++m) {
-                const Section& s = sections_[m];
-                const float out = s.b0 * v + z[m][0];
-                z[m][0] = s.b1 * v - s.a1 * out + z[m][1];
-                z[m][1] = s.b2 * v - s.a2 * out;
-                v = out;
-            }
-            x[i] = v;
+    alignas(16) float v[kLanes] = {};
+    for (int i = 0; i < frames; ++i) {
+        for (int l = 0; l < lane_count; ++l)
+            v[l] = lanes[l].samples[i];
+#ifdef RESONANCE_BAND_EQ_SSE
+        __m128 x = _mm_load_ps(v);
+        for (int m = 0; m < kEqBands; ++m) {
+            const __m128 out = _mm_add_ps(_mm_mul_ps(_mm_load_ps(b0[m]), x), _mm_load_ps(z1[m]));
+            _mm_store_ps(z1[m], _mm_add_ps(_mm_sub_ps(_mm_mul_ps(_mm_load_ps(b1[m]), x), _mm_mul_ps(_mm_load_ps(a1[m]), out)),
+                                           _mm_load_ps(z2[m])));
+            _mm_store_ps(z2[m], _mm_sub_ps(_mm_mul_ps(_mm_load_ps(b2[m]), x), _mm_mul_ps(_mm_load_ps(a2[m]), out)));
+            x = out;
         }
-        // Silence would decay the memory into denormals, which are slow to compute.
-        for (auto& section : z) {
-            for (float& value : section) {
-                if (std::abs(value) < 1.0e-15f)
-                    value = 0.0f;
+        _mm_store_ps(v, x);
+#else
+        for (int m = 0; m < kEqBands; ++m) {
+            for (int l = 0; l < kLanes; ++l) {
+                const float out = b0[m][l] * v[l] + z1[m][l];
+                z1[m][l] = b1[m][l] * v[l] - a1[m][l] * out + z2[m][l];
+                z2[m][l] = b2[m][l] * v[l] - a2[m][l] * out;
+                v[l] = out;
             }
+        }
+#endif
+        for (int l = 0; l < lane_count; ++l)
+            lanes[l].samples[i] = v[l];
+    }
+    // Silence would decay the memory into denormals, which are slow to compute.
+    const auto flushed = [](float value) { return std::abs(value) < 1.0e-15f ? 0.0f : value; };
+    for (int l = 0; l < lane_count; ++l) {
+        auto& z = lanes[l].eq->state_[lanes[l].channel];
+        for (int m = 0; m < kEqBands; ++m)
+            z[m] = {flushed(z1[m][l]), flushed(z2[m][l])};
+    }
+}
+
+void BandEq::process(float* const* channels, int channel_count, int frames, const BandDecibels& target_db,
+                     float mix_rate) {
+    if (frames <= 0 || !advance(frames, target_db, mix_rate))
+        return;
+    Lane lanes[kLanes];
+    int count = 0;
+    for (int ch = 0; ch < std::min(channel_count, kMaxChannels); ++ch) {
+        if (!channels[ch])
+            continue;
+        lanes[count++] = {this, ch, channels[ch]};
+        if (count == kLanes) {
+            filter_lanes(lanes, count, frames);
+            count = 0;
         }
     }
+    if (count > 0)
+        filter_lanes(lanes, count, frames);
+}
+
+void BandEq::process_stereo_pair(BandEq& first, float* const* first_channels, const BandDecibels& first_db, BandEq& second,
+                                 float* const* second_channels, const BandDecibels& second_db, int frames, float mix_rate) {
+    if (frames <= 0)
+        return;
+    Lane lanes[kLanes];
+    int count = 0;
+    if (first.advance(frames, first_db, mix_rate)) {
+        lanes[count++] = {&first, 0, first_channels[0]};
+        lanes[count++] = {&first, 1, first_channels[1]};
+    }
+    if (second.advance(frames, second_db, mix_rate)) {
+        lanes[count++] = {&second, 0, second_channels[0]};
+        lanes[count++] = {&second, 1, second_channels[1]};
+    }
+    if (count > 0)
+        filter_lanes(lanes, count, frames);
 }
 
 } // namespace resonance

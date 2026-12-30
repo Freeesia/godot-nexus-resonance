@@ -55,7 +55,11 @@ void ResonancePlayer::set_batch_driven(bool p_enable) {
         set_panning_strength(0.0f);
         set_area_mask(0);
         set_doppler_tracking(DOPPLER_TRACKING_DISABLED);
-        set_emission_angle_enabled(false);
+        // AudioServer runs a high-shelf filter on every 3D playback, even at unity gain, and skips it only at a gain of 0. A
+        // cone of 0 degrees with this attenuation gives 0. The gain is not used for anything else.
+        set_emission_angle_enabled(true);
+        set_emission_angle(0.0f);
+        set_emission_angle_filter_attenuation_db(-1000.0f);
         return;
     }
     if (AudioStreamPlayer3D::is_playing())
