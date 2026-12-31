@@ -1373,10 +1373,8 @@ int32_t ResonanceStreamPlayback::_mix_virtualized(AudioFrame* buffer, int32_t fr
         voice_was_virtual_ = true;
     }
     base->mix_audio(rate_scale, frames);
-    for (int32_t i = 0; i < frames; i++) {
-        buffer[i].left = 0.0f;
-        buffer[i].right = 0.0f;
-    }
+    // Fyvem-Change: remove-silent. The first silent buffer fades the last output instead of cutting it.
+    resonance::pad_output_with_cosine_underrun_fade(buffer, frames, 0, last_mix_out_l_, last_mix_out_r_, last_mix_out_valid_);
     last_mix_out_l_ = 0.0f;
     last_mix_out_r_ = 0.0f;
     last_mix_out_valid_ = true;
