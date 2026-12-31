@@ -442,6 +442,7 @@ void ResonanceServer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("consume_pending_reinit_frame_size"), &ResonanceServer::consume_pending_reinit_frame_size);
     ClassDB::bind_method(D_METHOD("update_listener", "pos", "dir", "up"), &ResonanceServer::update_listener);
     ClassDB::bind_method(D_METHOD("set_batch_players", "players"), &ResonanceServer::set_batch_players);
+    ClassDB::bind_method(D_METHOD("set_batch_pathing_blend", "next_handle", "weight"), &ResonanceServer::set_batch_pathing_blend);
     ClassDB::bind_method(D_METHOD("update_batch", "listener", "sources", "delta"), &ResonanceServer::update_batch);
     ClassDB::bind_method(D_METHOD("update_batch_bands", "direct_db"), &ResonanceServer::update_batch_bands);
     ClassDB::bind_method(D_METHOD("get_batch_direct_gains"), &ResonanceServer::get_batch_direct_gains);

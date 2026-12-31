@@ -540,6 +540,12 @@ void ResonancePlayer::_apply_roof_path(ResonanceServer* srv, float p_attenuation
     r_high = resonance::roof_path_transmission(r_high, batch_roof_path_.gains[2], at_length, p_attenuation, pathing[2]);
 }
 
+void ResonanceServer::set_batch_pathing_blend(int32_t next_handle, float weight) {
+    ERR_FAIL_COND_MSG(!std::isfinite(weight), "set_batch_pathing_blend: the weight must be finite.");
+    batch_pathing_next_ = next_handle;
+    batch_pathing_weight_ = CLAMP(weight, 0.0f, 1.0f);
+}
+
 void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) {
     PathingSources& p = batch_pathing_;
     // A server reinit drops every source; the new source_handle takes the requested batch without a fade.
@@ -550,14 +556,16 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
         batch_pathing_epoch_ = epoch;
         batch_pathing_sent_[0].handle = batch_pathing_sent_[1].handle = -1;
     }
-    if (p.incoming < 0 && batch_pathing_probe_batch_ != batch_pathing_batch_) {
+    const resonance::PathingBlend blend{ batch_pathing_probe_batch_, srv->get_batch_pathing_next(), srv->get_batch_pathing_weight() };
+    const int32_t beside = blend.beside(batch_pathing_batch_);
+    if (p.incoming < 0 && beside != batch_pathing_batch_) {
         if (!srv->is_pathing_enabled()) {
             if (p.handle < 0)
                 batch_pathing_batch_ = batch_pathing_probe_batch_;
         } else {
             p.incoming = srv->create_source_handle(batch_pose_.origin, 0.0f, String(), 1);
             if (p.incoming >= 0) {
-                batch_pathing_incoming_batch_ = batch_pathing_probe_batch_;
+                batch_pathing_incoming_batch_ = beside;
                 batch_pathing_incoming_ready_ = false;
                 batch_pathing_sent_[1].handle = -1;
                 p.weight = 0.0f;
@@ -578,11 +586,15 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
     if (p.incoming >= 0) {
         _batch_send_pathing_update(srv, p.incoming, batch_pathing_incoming_batch_);
         FetchedPathingParams fetched{};
-        if (!batch_pathing_incoming_ready_) {
+        const float target = blend.incoming_weight(batch_pathing_batch_, batch_pathing_incoming_batch_);
+        if (p.weight == 0.0f && target == 0.0f) {
+            srv->destroy_source_handle(p.incoming);
+            p.incoming = -1;
+        } else if (!batch_pathing_incoming_ready_) {
             batch_pathing_incoming_ready_ = srv->fetch_pathing_params(p.incoming, fetched);
-        } else if (p.weight < 1.0f) {
-            p.weight = std::min(1.0f, p.weight + static_cast<float>(p_delta / kPathingFadeSec));
-        } else {
+        } else if (p.weight != target) {
+            p.weight = resonance::pathing_blend_step(p.weight, target, static_cast<float>(p_delta / kPathingFadeSec));
+        } else if (p.weight == 1.0f) {
             // The voices had the full weight on the incoming source for a tick.
             if (p.handle >= 0)
                 srv->destroy_source_handle(p.handle);

@@ -42,6 +42,7 @@
 #include "resonance_mixer_processor.h"
 #include "resonance_os_thread_id.h"
 #include "resonance_owner_link.h"
+#include "resonance_pathing_blend_policy.h"
 #include "resonance_pathing_edge_fade_policy.h"
 #include "resonance_processor_direct.h"
 #include "resonance_processor_path.h"
@@ -727,7 +728,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     std::array<float, 3> _played_pathing_gains(ResonanceServer* srv) const;
     /// After the first batch change a pathing-only source carries the pathing (batch_pathing_.handle); -1 = source_handle.
     /// A change adds an incoming pathing-only source on the new batch; once it has pathing results the voices fade to it
-    /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing).
+    /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing). A blend holds the voices between
+    /// the two (Fyvem-Change: pathing-blend).
     PathingSources batch_pathing_{};
     int32_t batch_pathing_batch_ = -1;
     int32_t batch_pathing_incoming_batch_ = -1;
