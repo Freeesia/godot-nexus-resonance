@@ -53,6 +53,7 @@
 #include "resonance_sofa_asset.h"
 #include "resonance_source_simulation_table.h"
 #include "resonance_source_update_policy.h"
+#include "resonance_transmission_ease_policy.h"
 #include "resonance_spatial_output_gate.h"
 #include "resonance_steam_audio_context.h"
 #include "resonance_utils.h"
@@ -75,6 +76,8 @@ struct OcclusionData {
     float hit0_transmission[3] = {1.0f, 1.0f, 1.0f};
     bool hit0_valid = false;
     int num_transmission_rays = 1;
+    /// Fyvem-Change: transmission-ease.
+    resonance::TransmissionPlace place{};
 };
 
 /// params.shCoeffs points into this struct's own shCoeffs, never into the server cache.
@@ -158,6 +161,8 @@ class ResonanceServer : public Object {
         float pathing_mix_level = 1.0f;
         /// False while the owner is silent: the source stays added but gets no direct, reflection or pathing work.
         bool simulation_active = true;
+        /// The play a batch-driven owner is on (Fyvem-Change: transmission-ease).
+        uint64_t play_serial = 0;
     };
 
   private:
@@ -222,6 +227,8 @@ class ResonanceServer : public Object {
     std::recursive_mutex _attenuation_callback_mutex;
     /// Fyvem-Change: pathing-edge-fade. Listener of the running pathing pass, written by the worker before the pass.
     IPLVector3 _pathing_pass_listener{};
+    /// Listener of the last direct shared inputs. Simulation worker only (Fyvem-Change: transmission-ease).
+    IPLVector3 _direct_pass_listener{};
     void _begin_pathing_pass(const IPLVector3& listener);
     /// False when the outputs of the source can be those of an earlier pass.
     bool _pathing_outputs_are_new(int32_t handle);

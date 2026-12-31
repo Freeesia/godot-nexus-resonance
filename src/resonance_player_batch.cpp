@@ -33,7 +33,7 @@ bool same_source_update(const ResonanceServer::SourceUpdateParams& a, const Reso
            a.occlusion_type_override == b.occlusion_type_override && a.simulation_occlusion_enabled == b.simulation_occlusion_enabled &&
            a.simulation_transmission_enabled == b.simulation_transmission_enabled && a.direct_mix_level == b.direct_mix_level &&
            a.reflections_mix_level == b.reflections_mix_level && a.pathing_mix_level == b.pathing_mix_level &&
-           a.simulation_active == b.simulation_active;
+           a.simulation_active == b.simulation_active && a.play_serial == b.play_serial;
 }
 
 } // namespace
@@ -94,10 +94,8 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
     // Only play() and the stops in this file change the playing state while voices are registered. A stop with no voice
     // to soft-stop leaves the list empty, so the engine is asked again then.
     const bool replayed = play_serial_ != batch_play_serial_;
-    if (replayed) {
+    if (replayed)
         batch_internal_stopped_ = false;
-        batch_transmission_ease_.restart();
-    }
     if (replayed || batch_voices_.empty() || !batch_playing_known_) {
         batch_playing_ = AudioStreamPlayer3D::is_playing();
         batch_playing_known_ = true;
@@ -519,7 +517,7 @@ void ResonancePlayer::set_roof_path(const Vector3& p_gains, float p_length) {
 void ResonancePlayer::_batch_ease_transmission(ResonanceServer* srv, double p_delta) {
     const OcclusionData occ_data = srv->get_source_occlusion_data(source_handle);
     batch_transmission_ = batch_transmission_ease_.step(
-        { occ_data.transmission[0], occ_data.transmission[1], occ_data.transmission[2] }, occ_data.occlusion, p_delta);
+        { occ_data.transmission[0], occ_data.transmission[1], occ_data.transmission[2] }, occ_data.occlusion, occ_data.place, p_delta);
 }
 
 void ResonancePlayer::_apply_eased_transmission(float& r_low, float& r_mid, float& r_high) const {
