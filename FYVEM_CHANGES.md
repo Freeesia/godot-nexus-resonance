@@ -1,6 +1,6 @@
 # Fyvem の変更
 
-[Fyvem](https://github.com/Freeesia/Fyvem) が使う Nexus Resonance のフォーク。上流は [undomick/godot-nexus-resonance](https://github.com/undomick/godot-nexus-resonance) の v1.2.0。同梱の Steam Audio は上流の版（Valve のビルド）のまま使う。ビルドは Windows x86_64 と Linux x86_64 だけで、`.github/workflows/fyvem-build.yml` が行う。上流のワークフローは GitHub の設定で止める。
+[Fyvem](https://github.com/Freeesia/Fyvem) が使う Nexus Resonance のフォーク。上流は [undomick/godot-nexus-resonance](https://github.com/undomick/godot-nexus-resonance) の v1.2.0。同梱の Steam Audio は上流の版（Valve のビルド）のまま使う。ビルドは Windows x86_64、Linux x86_64、macOS arm64 だけで、`.github/workflows/fyvem-build.yml` が行う。上流のワークフローは GitHub の設定で止める。
 
 コミットは件名の先頭に `[Fyvem]`、本文の末尾に `Fyvem-Change: <ID>` を書く。`git log --grep "Fyvem-Change: <ID>"` でその変更のコミットを集められる。
 
