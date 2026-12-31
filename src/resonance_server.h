@@ -112,6 +112,14 @@ class ResonanceServer : public Object {
     struct AttenuationCallbackContext {
         std::recursive_mutex* mutex = nullptr;
         const AttenuationCallbackData* data = nullptr;
+        /// Fyvem-Change: pathing-edge-fade. The rest is used only by the pathing callback.
+        resonance::PathingEdgeFade pathing_edge{};
+        float pathing_source_gain = 1.0f;
+        const IPLVector3* pathing_listener = nullptr;
+        /// The callback is in use for pathing, so pathing_found tells whether the last pass had a path or a line of
+        /// sight. Without one, Steam Audio can leave the outputs of an earlier pass in place.
+        bool pathing_tracked = false;
+        bool pathing_found = false;
     };
 
     struct SourceUpdateParams {
@@ -212,6 +220,11 @@ class ResonanceServer : public Object {
     void _apply_static_pack_change_assume_locked(uint64_t object_id, const StaticPackChange& change);
     std::unordered_map<int32_t, std::unique_ptr<AttenuationEntry>> _source_attenuation_entries;
     std::recursive_mutex _attenuation_callback_mutex;
+    /// Fyvem-Change: pathing-edge-fade. Listener of the running pathing pass, written by the worker before the pass.
+    IPLVector3 _pathing_pass_listener{};
+    void _begin_pathing_pass(const IPLVector3& listener);
+    /// False when the outputs of the source can be those of an earlier pass.
+    bool _pathing_outputs_are_new(int32_t handle);
     IPLSimulator simulator = nullptr;
 
     // The audio thread reads the mixer through MixerReadGuard (atomic reader count, no mutex). Main and worker
@@ -1203,6 +1216,10 @@ class ResonanceServer : public Object {
     /// Returns -1 on failure. Pair with remove_probe_batch().
     int32_t load_probe_batch(Ref<ResonanceProbeData> probe_data_res);
     void remove_probe_batch(int32_t handle);
+    /// Fades Linear and Curve pathing to 0 over the last path_fade metres before path_range (the baked limit), and over
+    /// the last area_fade metres before the source or the listener reaches the edge of area (x and z). Call before a
+    /// player uses the batch (Fyvem-Change: pathing-edge-fade).
+    void set_probe_batch_pathing_fade(int32_t handle, float path_range, float path_fade, Rect2 area, float area_fade);
     void clear_probe_batches();
     /// Removes batches that no longer match reflection_type or pathing_enabled. Returns how many were removed.
     int revalidate_probe_batches_with_config();

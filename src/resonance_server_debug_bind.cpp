@@ -511,6 +511,8 @@ void ResonanceServer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_bake_progress"), &ResonanceServer::get_bake_progress);
     ClassDB::bind_method(D_METHOD("load_probe_batch", "dat"), &ResonanceServer::load_probe_batch);
     ClassDB::bind_method(D_METHOD("remove_probe_batch", "handle"), &ResonanceServer::remove_probe_batch);
+    ClassDB::bind_method(D_METHOD("set_probe_batch_pathing_fade", "handle", "path_range", "path_fade", "area", "area_fade"),
+                         &ResonanceServer::set_probe_batch_pathing_fade);
     ClassDB::bind_method(D_METHOD("clear_probe_batches"), &ResonanceServer::clear_probe_batches);
     ClassDB::bind_method(D_METHOD("revalidate_probe_batches_with_config"), &ResonanceServer::revalidate_probe_batches_with_config);
     ClassDB::bind_method(D_METHOD("editor_probe_data_get_num_probes", "dat"), &ResonanceServer::editor_probe_data_get_num_probes);

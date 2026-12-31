@@ -319,6 +319,7 @@ uint64_t ResonanceServer::_run_pathing_sim_assume_locked(resonance::SimulationAc
         pathing_vis_segments.clear();
     }
     instrumentation_pathing_sim_attempt.fetch_add(1, std::memory_order_relaxed);
+    _begin_pathing_pass(shared.listener.origin);
 
     uint64_t us_path = 0;
 #if defined(_WIN32) && defined(_MSC_VER)

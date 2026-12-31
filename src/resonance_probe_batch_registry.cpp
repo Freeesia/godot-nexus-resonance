@@ -162,6 +162,7 @@ IPLProbeBatch ResonanceProbeBatchRegistry::_forget_handle_locked(int32_t handle)
     refcount_.erase(handle);
     handle_has_pathing_.erase(handle);
     handle_baked_refl_.erase(handle);
+    handle_pathing_edge_fade_.erase(handle);
     handle_to_probe_data_.erase(handle);
     auto hash_it = handle_to_hash_.find(handle);
     if (hash_it != handle_to_hash_.end()) {
@@ -203,6 +204,7 @@ void ResonanceProbeBatchRegistry::_clear_bookkeeping_locked() {
     refcount_.clear();
     handle_has_pathing_.clear();
     handle_baked_refl_.clear();
+    handle_pathing_edge_fade_.clear();
     handle_to_probe_data_.clear();
     pending_adds_.clear();
     pending_removes_.clear();
@@ -221,8 +223,7 @@ std::vector<int32_t> ResonanceProbeBatchRegistry::list_incompatible_handles(int 
     return to_remove;
 }
 
-ResonanceProbeBatchRegistry::PathingBatchResolve ResonanceProbeBatchRegistry::resolve_pathing_batch(int32_t preferred_handle) const {
-    std::lock_guard<std::mutex> lock(mutex_);
+resonance::PathingBatchLookup ResonanceProbeBatchRegistry::_resolve_pathing_lookup_locked(int32_t preferred_handle) const {
     int32_t sole_pathing_handle = -1;
     size_t pathing_batch_count = 0;
     for (const int32_t handle : in_simulator_) {
@@ -235,13 +236,16 @@ ResonanceProbeBatchRegistry::PathingBatchResolve ResonanceProbeBatchRegistry::re
     const bool preferred_exists = preferred_handle >= 0 && in_simulator_.count(preferred_handle) > 0;
     const bool preferred_has_pathing =
         preferred_exists && handle_has_pathing_.count(preferred_handle) && handle_has_pathing_.at(preferred_handle);
-    const resonance::PathingBatchLookup lookup = resonance::resolve_pathing_batch_lookup(
+    return resonance::resolve_pathing_batch_lookup(
         preferred_handle, preferred_exists, preferred_has_pathing, sole_pathing_handle, pathing_batch_count);
+}
 
+ResonanceProbeBatchRegistry::PathingBatchResolve ResonanceProbeBatchRegistry::resolve_pathing_batch(int32_t preferred_handle) const {
+    std::lock_guard<std::mutex> lock(mutex_);
     PathingBatchResolve out;
-    out.lookup = lookup;
-    if (lookup.handle >= 0)
-        out.batch = probe_batch_manager_.get_batch(lookup.handle);
+    out.lookup = _resolve_pathing_lookup_locked(preferred_handle);
+    if (out.lookup.handle >= 0)
+        out.batch = probe_batch_manager_.get_batch(out.lookup.handle);
     return out;
 }
 
@@ -255,6 +259,18 @@ bool ResonanceProbeBatchRegistry::handle_has_pathing(int32_t handle) const {
         return false;
     auto it = handle_has_pathing_.find(handle);
     return it != handle_has_pathing_.end() && it->second;
+}
+
+void ResonanceProbeBatchRegistry::set_pathing_edge_fade(int32_t handle, const resonance::PathingEdgeFade& edge) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (handle_to_hash_.count(handle))
+        handle_pathing_edge_fade_[handle] = edge;
+}
+
+resonance::PathingEdgeFade ResonanceProbeBatchRegistry::get_pathing_edge_fade(int32_t handle) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = handle_pathing_edge_fade_.find(_resolve_pathing_lookup_locked(handle).handle);
+    return it != handle_pathing_edge_fade_.end() ? it->second : resonance::PathingEdgeFade{};
 }
 
 bool ResonanceProbeBatchRegistry::is_compatible(int32_t handle, int reflection_type, bool pathing_enabled) const {
