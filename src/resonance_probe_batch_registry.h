@@ -12,6 +12,7 @@
 
 #include "handle_manager.h"
 #include "resonance_pathing_batch_lookup_policy.h"
+#include "resonance_pathing_edge_fade_policy.h"
 #include "resonance_probe_data.h"
 
 namespace godot {
@@ -55,6 +56,12 @@ class ResonanceProbeBatchRegistry {
     /// Same gate as a preferred hit in get_pathing_batch.
     bool handle_has_pathing(int32_t handle) const;
 
+    /// Kept until the batch is removed. Ignored for an unknown handle.
+    void set_pathing_edge_fade(int32_t handle, const resonance::PathingEdgeFade& edge);
+
+    /// No fade for a handle without one.
+    resonance::PathingEdgeFade get_pathing_edge_fade(int32_t handle) const;
+
     /// Null for an unknown handle.
     Ref<ResonanceProbeData> get_probe_data_for_handle(int32_t handle) const;
 
@@ -82,6 +89,7 @@ class ResonanceProbeBatchRegistry {
     std::unordered_map<int32_t, int> refcount_;
     std::unordered_map<int32_t, bool> handle_has_pathing_;
     std::unordered_map<int32_t, int> handle_baked_refl_;
+    std::unordered_map<int32_t, resonance::PathingEdgeFade> handle_pathing_edge_fade_;
     std::unordered_map<int32_t, Ref<ResonanceProbeData>> handle_to_probe_data_;
     std::unordered_set<int32_t> pending_adds_;
     /// Handles whose refcount reached zero; the worker removes them from the simulator.

@@ -177,6 +177,7 @@ if build_tests:
         build_dir + "test/test_volume_ramp.cpp",
         build_dir + "test/test_voice_virtualization_policy.cpp",
         build_dir + "test/test_reflection_skip_policy.cpp",
+        build_dir + "test/test_pathing_edge_fade_policy.cpp",
         build_dir + "test/test_pathing_skip_policy.cpp",
         build_dir + "test/test_resonance_math_more.cpp",
         build_dir + "test/test_resonance_hash.cpp",

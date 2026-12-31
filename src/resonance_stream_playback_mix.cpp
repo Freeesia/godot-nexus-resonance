@@ -3,6 +3,7 @@
 #include "resonance_geometry_gate_ingest_policy.h"
 #include "resonance_log.h"
 #include "resonance_math.h"
+#include "resonance_pathing_edge_fade_policy.h"
 #include "resonance_pathing_fetch_policy.h"
 #include "resonance_pathing_inputs_policy.h"
 #include "resonance_playback_fade.h"
@@ -489,7 +490,24 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
         path_params = fetched.params;
         path_params.order = resonance::pathing_apply_order(srv->get_ambisonic_order());
         // Copied so the end-of-stream Apply keeps these SH coefficients across cache swaps.
-        lane.tail_sh_coeffs = fetched.shCoeffs;
+        if (lane.tail_have_params) {
+            // Fyvem-Change: pathing-edge-fade. Paths are measured from probe to probe, so a moving source changes in steps.
+            const float step = resonance::pathing_coeff_smoothing_step(static_cast<float>(frame_size_) / current_sample_rate);
+            float energy = 0.0f;
+            float prev_energy = 0.0f;
+            for (size_t i = 0; i < lane.tail_sh_coeffs.size(); i++) {
+                energy += fetched.shCoeffs[i] * fetched.shCoeffs[i];
+                prev_energy += lane.tail_sh_coeffs[i] * lane.tail_sh_coeffs[i];
+                lane.tail_sh_coeffs[i] += (fetched.shCoeffs[i] - lane.tail_sh_coeffs[i]) * step;
+            }
+            // Without a path the EQ has no meaning: a path that ends keeps its own, one that begins takes the new one.
+            const float eq_step = energy == 0.0f ? 0.0f : prev_energy == 0.0f ? 1.0f : step;
+            for (int b = 0; b < IPL_NUM_BANDS; b++)
+                path_params.eqCoeffs[b] = lane.tail_params.eqCoeffs[b] +
+                                          (fetched.params.eqCoeffs[b] - lane.tail_params.eqCoeffs[b]) * eq_step;
+        } else {
+            lane.tail_sh_coeffs = fetched.shCoeffs;
+        }
         lane.tail_have_params = true;
         lane.tail_param_epoch = path_epoch;
     } else {

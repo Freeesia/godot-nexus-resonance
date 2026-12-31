@@ -974,6 +974,12 @@ void ResonanceServer::_apply_pending_probe_batch_changes_assume_locked(resonance
     _invalidate_param_caches_for_handles(affected);
 }
 
+void ResonanceServer::set_probe_batch_pathing_fade(int32_t handle, float path_range, float fade, Rect2 area) {
+    const Vector2 end = area.get_end();
+    probe_batch_registry_.set_pathing_edge_fade(
+        handle, {path_range, fade, area.position.x, area.position.y, end.x, end.y});
+}
+
 IPLProbeBatch ResonanceServer::_get_pathing_batch_for_source(int32_t source_handle, int32_t preferred_handle) {
     const ResonanceProbeBatchRegistry::PathingBatchResolve resolved =
         probe_batch_registry_.resolve_pathing_batch(preferred_handle);

@@ -162,6 +162,7 @@ IPLProbeBatch ResonanceProbeBatchRegistry::_forget_handle_locked(int32_t handle)
     refcount_.erase(handle);
     handle_has_pathing_.erase(handle);
     handle_baked_refl_.erase(handle);
+    handle_pathing_edge_fade_.erase(handle);
     handle_to_probe_data_.erase(handle);
     auto hash_it = handle_to_hash_.find(handle);
     if (hash_it != handle_to_hash_.end()) {
@@ -203,6 +204,7 @@ void ResonanceProbeBatchRegistry::_clear_bookkeeping_locked() {
     refcount_.clear();
     handle_has_pathing_.clear();
     handle_baked_refl_.clear();
+    handle_pathing_edge_fade_.clear();
     handle_to_probe_data_.clear();
     pending_adds_.clear();
     pending_removes_.clear();
@@ -255,6 +257,18 @@ bool ResonanceProbeBatchRegistry::handle_has_pathing(int32_t handle) const {
         return false;
     auto it = handle_has_pathing_.find(handle);
     return it != handle_has_pathing_.end() && it->second;
+}
+
+void ResonanceProbeBatchRegistry::set_pathing_edge_fade(int32_t handle, const resonance::PathingEdgeFade& edge) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (handle_to_hash_.count(handle))
+        handle_pathing_edge_fade_[handle] = edge;
+}
+
+resonance::PathingEdgeFade ResonanceProbeBatchRegistry::get_pathing_edge_fade(int32_t handle) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = handle_pathing_edge_fade_.find(handle);
+    return it != handle_pathing_edge_fade_.end() ? it->second : resonance::PathingEdgeFade{};
 }
 
 bool ResonanceProbeBatchRegistry::is_compatible(int32_t handle, int reflection_type, bool pathing_enabled) const {

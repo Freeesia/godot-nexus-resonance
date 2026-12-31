@@ -112,6 +112,10 @@ class ResonanceServer : public Object {
     struct AttenuationCallbackContext {
         std::recursive_mutex* mutex = nullptr;
         const AttenuationCallbackData* data = nullptr;
+        /// Fyvem-Change: pathing-edge-fade. Used only by the pathing callback.
+        float pathing_range = 0.0f;
+        float pathing_fade = 0.0f;
+        float pathing_source_gain = 1.0f;
     };
 
     struct SourceUpdateParams {
@@ -1203,6 +1207,9 @@ class ResonanceServer : public Object {
     /// Returns -1 on failure. Pair with remove_probe_batch().
     int32_t load_probe_batch(Ref<ResonanceProbeData> probe_data_res);
     void remove_probe_batch(int32_t handle);
+    /// Fades Linear and Curve pathing to 0 over the last fade metres before path_range (the baked limit) and before
+    /// the edge of area (x and z). Call before a player uses the batch (Fyvem-Change: pathing-edge-fade).
+    void set_probe_batch_pathing_fade(int32_t handle, float path_range, float fade, Rect2 area);
     void clear_probe_batches();
     /// Removes batches that no longer match reflection_type or pathing_enabled. Returns how many were removed.
     int revalidate_probe_batches_with_config();

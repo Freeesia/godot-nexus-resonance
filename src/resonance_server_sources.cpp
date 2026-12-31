@@ -364,6 +364,14 @@ static float IPLCALL distance_attenuation_callback(IPLfloat32 distance, void* us
     return resonance::sanitize_audio_float(1.0f - t);
 }
 
+// Fyvem-Change: pathing-edge-fade. distance is the path length from probe to probe.
+static float IPLCALL pathing_attenuation_callback(IPLfloat32 distance, void* userData) {
+    const ResonanceServer::AttenuationCallbackContext* ctx = static_cast<const ResonanceServer::AttenuationCallbackContext*>(userData);
+    std::lock_guard<std::recursive_mutex> lock(*ctx->mutex);
+    return distance_attenuation_callback(distance, userData) * ctx->pathing_source_gain *
+           resonance::pathing_edge_gain(ctx->pathing_range - distance, ctx->pathing_fade);
+}
+
 ResonanceServer::SourceUpdateParams ResonanceServer::_default_new_source_params() const {
     SourceUpdateParams p;
     p.occlusion_samples = resonance::kDefaultOcclusionSamples;
@@ -447,6 +455,8 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
     inputs.directivity.callback = nullptr;
     inputs.directivity.userData = nullptr;
 
+    const resonance::PathingEdgeFade edge = probe_batch_registry_.get_pathing_edge_fade(params.pathing_probe_batch_handle);
+
     // The callback userData must stay valid through iplSourceSetInputs.
     bool have_callback_entry = false;
     AttenuationCallbackContext* callback_ctx = nullptr;
@@ -460,6 +470,10 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
                 AttenuationEntry& entry = *it->second;
                 entry.ctx.mutex = &_attenuation_callback_mutex;
                 entry.ctx.data = pdata;
+                entry.ctx.pathing_range = edge.path_range;
+                entry.ctx.pathing_fade = edge.fade;
+                entry.ctx.pathing_source_gain =
+                    resonance::pathing_edge_gain_for_source(edge, params.position.x, params.position.z);
                 callback_ctx = &entry.ctx;
             }
         }
@@ -467,12 +481,13 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
 
     const bool da_enabled = params.distance_attenuation && params.attenuation_mode != resonance::kAttenuationModeDisabled;
 
-    auto apply_distance_model = [&](IPLDistanceAttenuationModel& model, resonance::SimDistanceModelKind kind) {
+    auto apply_distance_model = [&](IPLDistanceAttenuationModel& model, resonance::SimDistanceModelKind kind,
+                                     IPLDistanceAttenuationCallback callback = distance_attenuation_callback) {
         model = {};
         if (kind == resonance::SimDistanceModelKind::Callback && have_callback_entry && callback_ctx) {
             model.type = IPL_DISTANCEATTENUATIONTYPE_CALLBACK;
             model.minDistance = callback_ctx->data->min_distance;
-            model.callback = distance_attenuation_callback;
+            model.callback = callback;
             model.userData = callback_ctx;
             model.dirty = resonance::attenuation_callback_model_is_dirty(attenuation_curve_dirty) ? IPL_TRUE : IPL_FALSE;
             return;
@@ -560,13 +575,14 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
     const int wet_inputs_flags =
         static_cast<int>(sim_flags) & (static_cast<int>(IPL_SIMULATIONFLAGS_REFLECTIONS) | static_cast<int>(IPL_SIMULATIONFLAGS_PATHING));
     const bool split = want_reflections && want_pathing &&
-                       resonance::sim_distance_models_need_split_wet_set_inputs(reflections_kind, pathing_kind);
+                       (resonance::sim_distance_models_need_split_wet_set_inputs(reflections_kind, pathing_kind) ||
+                        (edge.fade > 0.0f && pathing_kind == resonance::SimDistanceModelKind::Callback));
     if (split) {
         apply_distance_model(inputs.distanceAttenuationModel, reflections_kind);
         inputs.flags = static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_REFLECTIONS);
         _set_source_inputs_assume_locked(access, src, handle, IPL_SIMULATIONFLAGS_REFLECTIONS, &inputs);
 
-        apply_distance_model(inputs.distanceAttenuationModel, pathing_kind);
+        apply_distance_model(inputs.distanceAttenuationModel, pathing_kind, pathing_attenuation_callback);
         inputs.flags = static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_PATHING);
         _set_source_inputs_assume_locked(access, src, handle, IPL_SIMULATIONFLAGS_PATHING, &inputs);
     } else {
@@ -575,7 +591,8 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
             wet_kind = pathing_kind;
         else if (want_reflections)
             wet_kind = reflections_kind;
-        apply_distance_model(inputs.distanceAttenuationModel, wet_kind);
+        apply_distance_model(inputs.distanceAttenuationModel, wet_kind,
+                             want_pathing ? pathing_attenuation_callback : distance_attenuation_callback);
         inputs.flags = static_cast<IPLSimulationFlags>(wet_inputs_flags);
         const IPLSimulationFlags wet_selector = static_cast<IPLSimulationFlags>(resonance::source_set_inputs_selector_flags(
             wet_inputs_flags, static_cast<int>(IPL_SIMULATIONFLAGS_REFLECTIONS),
