@@ -115,6 +115,7 @@ void ResonanceStreamPlayback::_cleanup_steam_audio() {
     for (PathingLane& lane : pathing_lanes_)
         lane.processor.cleanup();
     mixer_processor.cleanup();
+    release_late_send();
     wet_effects_initialized_ = false;
 
     if (context) {
@@ -222,19 +223,30 @@ void ResonanceStreamPlayback::_init_wet_effects(ResonanceServer* srv) {
     // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
     if (resonance::voice_needs_reverb_decoder(true, srv->get_source_reflection_type()))
         mixer_processor.initialize(context, current_sample_rate, frame_size_, order);
-    // Fyvem-Change: source-reflection-late-send. The per-source convolution IR is capped at convolution_ir_max_samples.
-    if (srv->get_source_reflection_type() == resonance::kReflectionConvolution) {
-        const int full = static_cast<int>(srv->get_realtime_simulation_duration() * static_cast<float>(current_sample_rate));
-        const int cap = srv->get_convolution_ir_max_samples();
-        const int delay = std::max(1, cap > 0 ? std::min(cap, full) : full);
-        late_send_l_.assign(static_cast<size_t>(delay), 0.0f);
-        late_send_r_.assign(static_cast<size_t>(delay), 0.0f);
-        late_send_out_l_.assign(static_cast<size_t>(frame_size_), 0.0f);
-        late_send_out_r_.assign(static_cast<size_t>(frame_size_), 0.0f);
-        late_send_pos_ = 0;
-        late_send_gain_ = 0.0f;
-    }
     wet_effects_initialized_ = true;
+}
+
+// Fyvem-Change: voice-buffers. Main thread, before the parameters that turn the late send on.
+void ResonanceStreamPlayback::ensure_late_send_on_main(const ResonanceServer* srv) {
+    if (!is_initialized || !late_send_l_.empty() || srv->get_source_reflection_type() != resonance::kReflectionConvolution)
+        return;
+    // The per-source convolution IR is capped at convolution_ir_max_samples.
+    const int full = static_cast<int>(srv->get_realtime_simulation_duration() * static_cast<float>(current_sample_rate));
+    const int cap = srv->get_convolution_ir_max_samples();
+    const int delay = std::max(1, cap > 0 ? std::min(cap, full) : full);
+    late_send_pos_ = 0;
+    late_send_gain_ = 0.0f;
+    late_send_out_l_.assign(static_cast<size_t>(frame_size_), 0.0f);
+    late_send_out_r_.assign(static_cast<size_t>(frame_size_), 0.0f);
+    late_send_r_.assign(static_cast<size_t>(delay), 0.0f);
+    late_send_l_.assign(static_cast<size_t>(delay), 0.0f);
+}
+
+// The mix must have left the late send, or not run.
+void ResonanceStreamPlayback::release_late_send() {
+    for (std::vector<float>* buffer : {&late_send_l_, &late_send_r_, &late_send_out_l_, &late_send_out_r_})
+        std::vector<float>().swap(*buffer);
+    late_send_gain_ = 0.0f;
 }
 
 void ResonanceStreamPlayback::_ensure_wet_effects_on_main(ResonanceServer* srv) {
@@ -859,11 +871,13 @@ int32_t ResonanceStreamPlayback::read_reverb_frames(AudioFrame* buffer, int32_t 
         reverb_ring_prev_valid_ = true;
         return frames;
     }
-    output_ring_reverb_l.read(temp_reverb_buffer_l.data(), to_read);
-    output_ring_reverb_r.read(temp_reverb_buffer_r.data(), to_read);
+    float left[resonance::kMaxAudioFrameSize];
+    float right[resonance::kMaxAudioFrameSize];
+    output_ring_reverb_l.read(left, to_read);
+    output_ring_reverb_r.read(right, to_read);
     for (int32_t i = 0; i < to_read; i++) {
-        buffer[i].left = temp_reverb_buffer_l[i];
-        buffer[i].right = temp_reverb_buffer_r[i];
+        buffer[i].left = left[i];
+        buffer[i].right = right[i];
     }
     // Taper the part the ring cannot fill; one envelope spans repeated underruns.
     if (to_read < frames) {
@@ -898,15 +912,15 @@ int32_t ResonanceStreamPlayback::read_reverb_frames(AudioFrame* buffer, int32_t 
             }
             reverb_ring_gap_fade_index_ += rem;
         }
-        reverb_ring_prev_l_ = temp_reverb_buffer_l[to_read - 1];
-        reverb_ring_prev_r_ = temp_reverb_buffer_r[to_read - 1];
+        reverb_ring_prev_l_ = left[to_read - 1];
+        reverb_ring_prev_r_ = right[to_read - 1];
         reverb_ring_prev_valid_ = true;
     } else {
         reverb_ring_gap_fade_armed_ = false;
         reverb_ring_gap_fade_index_ = 0;
         reverb_ring_gap_fade_total_ = 0;
-        reverb_ring_prev_l_ = temp_reverb_buffer_l[to_read - 1];
-        reverb_ring_prev_r_ = temp_reverb_buffer_r[to_read - 1];
+        reverb_ring_prev_l_ = left[to_read - 1];
+        reverb_ring_prev_r_ = right[to_read - 1];
         reverb_ring_prev_valid_ = true;
     }
     return frames;

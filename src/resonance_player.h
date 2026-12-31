@@ -221,6 +221,9 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     RingBuffer<float> output_ring_r;
     RingBuffer<float> output_ring_reverb_l;
     RingBuffer<float> output_ring_reverb_r;
+    // Fyvem-Change: voice-buffers. Held only while the player reflects.
+    void ensure_late_send_on_main(const ResonanceServer* srv);
+    void release_late_send();
     // Fyvem-Change: source-reflection-late-send. Delay of the per-source IR length and the delayed block.
     std::vector<float> late_send_l_;
     std::vector<float> late_send_r_;
@@ -233,8 +236,6 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     std::vector<float> temp_process_buffer_l;
     std::vector<float> temp_process_buffer_r;
 
-    std::vector<float> temp_reverb_buffer_l;
-    std::vector<float> temp_reverb_buffer_r;
     // Click guard for the split reverb output: fade to zero when the ring runs dry mid-callback.
     float reverb_ring_prev_l_ = 0.0f;
     float reverb_ring_prev_r_ = 0.0f;

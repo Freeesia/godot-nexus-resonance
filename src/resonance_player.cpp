@@ -86,9 +86,6 @@ ResonanceStreamPlayback::ResonanceStreamPlayback() {
     temp_process_buffer_l.resize(resonance::kGodotDefaultFrameSize);
     temp_process_buffer_r.resize(resonance::kGodotDefaultFrameSize);
 
-    temp_reverb_buffer_l.resize(resonance::kMaxAudioFrameSize);
-    temp_reverb_buffer_r.resize(resonance::kMaxAudioFrameSize);
-
     memset(&sa_in_buffer, 0, sizeof(IPLAudioBuffer));
     memset(&sa_direct_out_buffer, 0, sizeof(IPLAudioBuffer));
     memset(&sa_final_mix_buffer, 0, sizeof(IPLAudioBuffer));

@@ -280,6 +280,12 @@ void ResonancePlayer::_batch_sync_reflection(ResonanceServer* srv) {
     IPLReflectionEffectParams ignored{};
     batch_reflections_audible_ = handle >= 0 && (batch_reflections_audible_ || !_batch_voice_has_processed() ||
                                                  srv->fetch_reverb_params(handle, ignored));
+    if (!batch_reflections_audible_)
+        return;
+    for (ResonanceStreamPlayback* pb : batch_bound_voices_) {
+        if (pb)
+            pb->ensure_late_send_on_main(srv);
+    }
 }
 
 bool ResonancePlayer::_batch_voice_has_processed() const {
@@ -295,6 +301,10 @@ void ResonancePlayer::_batch_release_reflection(ResonanceServer* srv) {
     const int32_t handle = batch_reflection_handle_.load(std::memory_order_relaxed);
     _release_shared_reflection_effect();
     srv->destroy_source_handle(handle);
+    for (ResonanceStreamPlayback* pb : batch_voices_) {
+        if (pb)
+            pb->release_late_send();
+    }
 }
 
 // A reflections-only source: no pathing, occlusion or transmission. Fyvem-Change: reflection-source.
