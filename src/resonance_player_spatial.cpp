@@ -718,7 +718,7 @@ void ResonancePlayer::_apply_playback_params_from_simulation(ResonanceServer* sr
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
-    _apply_roof_path(dist, occ_data, tx_low, tx_mid, tx_high); // Fyvem-Change: roof-path.
+    _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high); // Fyvem-Change: roof-path.
 
     // Peek first to avoid fetch cost; fetch only when worker cache has no reverb hint yet.
     IPLReflectionEffectParams ignored_params{};
@@ -815,8 +815,8 @@ void ResonancePlayer::_apply_playback_coeff_refresh_from_simulation(ResonanceSer
 
     PlaybackParameters patched = last_pushed_playback_params_;
     patched.occlusion = occ_val;
-    // Fyvem-Change: roof-path. Distance of the last full update, as with the attenuation.
-    _apply_roof_path(patched.distance, occ_data, tx_low, tx_mid, tx_high);
+    // Fyvem-Change: roof-path.
+    _apply_roof_path(srv, patched.attenuation, occ_data, tx_low, tx_mid, tx_high);
     patched.transmission[0] = tx_low;
     patched.transmission[1] = tx_mid;
     patched.transmission[2] = tx_high;

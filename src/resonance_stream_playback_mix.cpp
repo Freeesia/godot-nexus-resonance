@@ -435,6 +435,8 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
     // A mix of 0 still runs the path effect on silence so the ramp stays continuous for unmute.
     if (!srv || !srv->is_pathing_enabled() || !params_current.enable_reverb) {
         prev_pathing_mix_level_ = _pathing_level();
+        for (std::atomic<float>& gain : pathing_played_gains_)
+            gain.store(0.0f, std::memory_order_relaxed);
         return 0.0f;
     }
 
@@ -467,12 +469,19 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
     float dbg_path = 0.0f;
     bool applied = false;
     bool has_path = false;
+    std::array<float, 3> played{}; // Fyvem-Change: roof-path.
     for (int l = 0; l < 2; l++) {
         PathingLane& lane = pathing_lanes_[static_cast<size_t>(l)];
-        if (lane.gain > 0.0f || gains[l] > 0.0f)
-            applied |= _apply_pathing_lane(srv, listener_cs, lane, gains[l], has_path, dbg_path);
+        if ((lane.gain > 0.0f || gains[l] > 0.0f) && _apply_pathing_lane(srv, listener_cs, lane, gains[l], has_path, dbg_path)) {
+            applied = true;
+            const std::array<float, 3> bands = resonance::pathing_band_gains(lane.tail_params);
+            for (size_t b = 0; b < bands.size(); b++)
+                played[b] += bands[b] * gains[l] * params_current.pathing_mix_level;
+        }
         lane.gain = gains[l];
     }
+    for (size_t b = 0; b < played.size(); b++)
+        pathing_played_gains_[b].store(played[b], std::memory_order_relaxed);
     pathing_presence_.step(has_path, static_cast<float>(frame_size_) / current_sample_rate);
     if (!applied)
         return 0.0f;

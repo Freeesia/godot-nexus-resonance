@@ -274,6 +274,8 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     float prev_parametric_reflections_mix_level_ = 0.0f; // Parametric and hybrid
     float prev_pathing_mix_level_ = 0.0f;
     resonance::PathingPresence pathing_presence_; // Fyvem-Change: pathing-edge-fade.
+    /// Gain per band of the paths in the last block (Fyvem-Change: roof-path). Negative = no block since the start.
+    std::array<std::atomic<float>, 3> pathing_played_gains_{};
 
     int no_reverb_warn_count = 0;
 
@@ -721,7 +723,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     resonance::RoofPath batch_roof_target_;
     resonance::RoofPath batch_roof_path_;
     /// Every push of the playback parameters calls it: full, throttled, and on start.
-    void _apply_roof_path(float p_distance, const OcclusionData& p_occ_data, float& r_low, float& r_mid, float& r_high);
+    void _apply_roof_path(ResonanceServer* srv, float p_attenuation, const OcclusionData& p_occ_data, float& r_low, float& r_mid, float& r_high);
+    std::array<float, 3> _played_pathing_gains(ResonanceServer* srv) const;
     /// After the first batch change a pathing-only source carries the pathing (batch_pathing_.handle); -1 = source_handle.
     /// A change adds an incoming pathing-only source on the new batch; once it has pathing results the voices fade to it
     /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing).

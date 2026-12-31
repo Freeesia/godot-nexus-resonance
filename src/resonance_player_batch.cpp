@@ -248,7 +248,7 @@ float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
         tx_mid = 1.0f;
     float tx_low = 0.0f;
     float tx_high = 0.0f;
-    _apply_roof_path(dist, occ_data, tx_low, tx_mid, tx_high);
+    _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high);
     return cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation * (occ + (1.0f - occ) * tx_mid);
 }
 
@@ -319,7 +319,7 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
-    _apply_roof_path(dist, occ_data, tx_low, tx_mid, tx_high);
+    _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high);
 
     IPLReflectionEffectParams ignored_params{};
     bool has_reverb = srv->peek_reverb_params_likely_available(source_handle);
@@ -507,20 +507,37 @@ void ResonancePlayer::set_roof_path(const Vector3& p_gains, float p_length) {
     ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_roof_path: the player must be batch_driven.");
     ERR_FAIL_COND_MSG(!p_gains.is_finite() || !std::isfinite(p_length), "ResonancePlayer.set_roof_path: the values must be finite.");
     batch_roof_target_ = { { p_gains.x, p_gains.y, p_gains.z }, p_length };
-    if (batch_roof_path_.length <= 0.0f || !AudioStreamPlayer3D::is_playing())
+    if (batch_roof_path_.length < 0.0f || !AudioStreamPlayer3D::is_playing())
         batch_roof_path_ = batch_roof_target_;
 }
 
-void ResonancePlayer::_apply_roof_path(float p_distance, const OcclusionData& p_occ_data, float& r_low, float& r_mid, float& r_high) {
-    if (batch_roof_path_.length <= 0.0f)
+// What the voices play now: the fades of the pathing run on the audio thread. A voice without a block yet starts with the
+// fetched paths.
+std::array<float, 3> ResonancePlayer::_played_pathing_gains(ResonanceServer* srv) const {
+    std::array<float, 3> gains{};
+    for (const ResonanceStreamPlayback* pb : batch_bound_voices_) {
+        if (!pb)
+            continue;
+        if (pb->pathing_played_gains_[0].load(std::memory_order_relaxed) < 0.0f) {
+            FetchedPathingParams fetched{};
+            return srv->fetch_pathing_params(source_handle, fetched) ? resonance::pathing_band_gains(fetched.params) : gains;
+        }
+        for (size_t b = 0; b < gains.size(); b++)
+            gains[b] = std::max(gains[b], pb->pathing_played_gains_[b].load(std::memory_order_relaxed));
+    }
+    return gains;
+}
+
+void ResonancePlayer::_apply_roof_path(ResonanceServer* srv, float p_attenuation, const OcclusionData& p_occ_data, float& r_low,
+                                       float& r_mid, float& r_high) {
+    if (batch_roof_path_.length < 0.0f)
         return;
-    float attenuation;
+    const std::array<float, 3> pathing = _played_pathing_gains(srv);
     float at_length;
-    _compute_attenuation(p_distance, p_occ_data, attenuation);
     _compute_attenuation(batch_roof_path_.length, p_occ_data, at_length);
-    r_low = resonance::roof_path_transmission(r_low, batch_roof_path_.gains[0], at_length, attenuation);
-    r_mid = resonance::roof_path_transmission(r_mid, batch_roof_path_.gains[1], at_length, attenuation);
-    r_high = resonance::roof_path_transmission(r_high, batch_roof_path_.gains[2], at_length, attenuation);
+    r_low = resonance::roof_path_transmission(r_low, batch_roof_path_.gains[0], at_length, p_attenuation, pathing[0]);
+    r_mid = resonance::roof_path_transmission(r_mid, batch_roof_path_.gains[1], at_length, p_attenuation, pathing[1]);
+    r_high = resonance::roof_path_transmission(r_high, batch_roof_path_.gains[2], at_length, p_attenuation, pathing[2]);
 }
 
 void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) {
