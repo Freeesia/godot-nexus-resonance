@@ -22,10 +22,11 @@ inline bool reflection_stale_epoch_usable_for_mix(int reflection_type, const IPL
 
 /// A fetch miss with no tail drops the decoded block, so a short transient is lost before the first IR arrives.
 /// Without per-source reflections no IR ever arrives (pathing alone also enables reverb), so never park then.
-inline bool reflection_decoder_should_wait_for_first_params(bool enable_reverb, bool enable_reflections,
+/// Reflections can also join a voice that already plays; parking it would cut the sound until the IR arrives.
+inline bool reflection_decoder_should_wait_for_first_params(bool input_started, bool enable_reverb, bool enable_reflections,
                                                             bool voice_may_convolve, bool fetch_ok,
                                                             bool tail_applyable) {
-    return enable_reverb && enable_reflections && voice_may_convolve && !fetch_ok && !tail_applyable;
+    return !input_started && enable_reverb && enable_reflections && voice_may_convolve && !fetch_ok && !tail_applyable;
 }
 
 inline float conv_reflection_wet_mix_level(float reflections_mix_level, float wet_occlusion_factor) {

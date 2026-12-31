@@ -28,7 +28,7 @@ TEST_CASE("a voice bound to the emitter may convolve that source", "[polyphonic_
 TEST_CASE("a fetch miss after the emitter applied once keeps the decoder running", "[polyphonic_voice]") {
     const bool tail = emitter_tail_applyable(true, 4, 4, 2u, 2u);
     REQUIRE(tail);
-    REQUIRE_FALSE(reflection_decoder_should_wait_for_first_params(true, true, true, false, tail));
+    REQUIRE_FALSE(reflection_decoder_should_wait_for_first_params(false, true, true, true, false, tail));
 }
 
 TEST_CASE("an emitter tail from a recycled or foreign source does not count", "[polyphonic_voice]") {
