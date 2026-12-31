@@ -728,7 +728,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     std::array<float, 3> _played_pathing_gains(ResonanceServer* srv) const;
     /// After the first batch change a pathing-only source carries the pathing (batch_pathing_.handle); -1 = source_handle.
     /// A change adds an incoming pathing-only source on the new batch; once it has pathing results the voices fade to it
-    /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing). A blend holds the voices between
+    /// over kPathingFadeSec. The old pathing-only source is destroyed; source_handle stops pathing until it takes the next batch. A blend holds the voices between
     /// the two (Fyvem-Change: pathing-blend).
     PathingSources batch_pathing_{};
     /// source_handle and the pathing-only source take turns, so a player never holds a third (Fyvem-Change: pathing-blend).
@@ -758,6 +758,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     Vector3 _source_position() const;
     bool _batch_finish_or_drain(ResonanceServer* srv, double p_delta);
     void _batch_send_source_update(ResonanceServer* srv);
+    void _batch_attenuate_without_source(ResonanceServer* srv);
     void _batch_sync_pathing(ResonanceServer* srv, double p_delta);
     void _batch_send_pathing_update(ResonanceServer* srv, int32_t p_handle, int32_t p_batch);
     void _batch_release_pathing(ResonanceServer* srv);

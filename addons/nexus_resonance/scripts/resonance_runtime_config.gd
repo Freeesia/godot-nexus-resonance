@@ -281,7 +281,7 @@ var _pathing_sim_interval: float = 0.1
 		_on_performance_knob_changed()
 		_notify_runtime_config_property_changed(&"pathing_sim_interval")
 ## Maximum simultaneous sources for realtime reflection simulation (Steam Audio [code]maxNumSources[/code]). Higher values use more CPU and memory.
-@export_range(8, 256, 1) var max_simulation_sources: int = 32
+@export_range(8, 1024, 1) var max_simulation_sources: int = 32
 ## Minimum seconds between applying queued dynamic geometry transforms to Steam Audio. Limits scene commit cost.
 @export_range(0.0, 1.0, 0.005) var dynamic_scene_commit_min_interval: float = 0.0
 ## When on, players enqueue source updates and ResonanceRuntime applies them once per frame (reduces lock contention).
