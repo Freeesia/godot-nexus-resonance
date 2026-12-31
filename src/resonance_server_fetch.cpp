@@ -587,7 +587,7 @@ void ResonanceServer::_worker_sync_fetch_caches(resonance::SimulationAccess acce
     if (refresh_pathing_outputs) {
         pathing_param_cache_front_.store(path_back, std::memory_order_release);
         for (int32_t handle : handles) {
-            if (!source_table_.is_attach_pending(handle))
+            if (source_table_.takes_part_in(resonance::SourcePass::kPathing, handle) && !source_table_.is_attach_pending(handle))
                 source_table_.pathing_published(handle);
         }
     }
