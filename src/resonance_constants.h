@@ -244,6 +244,8 @@ inline uint64_t fnv1a_hash(const uint8_t* data, size_t size) {
     }
     return h;
 }
+/// Triangles of removed meshes that may wait for the next scene rebuild.
+constexpr int kMaxRemovedSceneTriangles = 200000;
 /// Voices beyond this are missing from the audio thread's lock-free snapshot.
 constexpr int kMaxPlayerPolyphonySnapshot = 32;
 

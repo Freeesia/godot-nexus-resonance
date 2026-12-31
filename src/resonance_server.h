@@ -23,6 +23,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <phonon.h>
+#include <string>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -185,13 +186,14 @@ class ResonanceServer : public Object {
         IPLMatrix4x4 transform{};
         ObjectID asset_id;
         Transform3D godot_transform;
+        std::string key;
         int debug_id = -1;
         int tri_count = 0;
     };
     std::unordered_map<uint64_t, RuntimeStaticPack> _runtime_static_packs;
     uint64_t _next_ephemeral_static_pack_id = 1; // For APIs without a Node ObjectID
     int _runtime_static_triangle_count = 0;
-    void _release_static_pack_assume_locked(RuntimeStaticPack& pack);
+    void _remove_static_pack_assume_locked(const RuntimeStaticPack& pack);
     void _clear_static_packs_assume_locked();
     bool _create_instanced_static_pack_assume_locked(const Ref<ResonanceGeometryAsset>& asset, const Transform3D& transform,
                                                      RuntimeStaticPack& out);
@@ -879,13 +881,28 @@ class ResonanceServer : public Object {
         IPLStaticMesh static_mesh = nullptr; // In sub_scene when there is one, else in the global scene
         IPLScene sub_scene = nullptr;
         IPLInstancedMesh instanced_mesh = nullptr; // Places sub_scene in the global scene
+        IPLMatrix4x4 transform{};
         int triangle_count = 0;
+        std::string pack_key; // Asset path, transform and content of a static pack; empty for a geometry node
     };
     std::unordered_map<uint64_t, SceneMesh> scene_meshes_;
-    /// Out of the global scene, released one pass later. Steam Audio 4.8.1 gives the geometry ids of released
-    /// meshes to the next ones, which Embree then ignores. The delay only makes that rarer: after a release, up to
-    /// as many new meshes as were released are still ignored.
+    /// Out of the global scene. Steam Audio 4.8.1 gives the geometry ids of released meshes to the next ones, which
+    /// Embree then ignores, so with Embree these wait for the next scene rebuild. A static pack that comes back until
+    /// then is added again.
     std::vector<SceneMesh> removed_scene_meshes_;
+    int removed_scene_triangles_ = 0;
+    /// The map is gone, so its removed packs are not worth keeping.
+    bool discard_removed_scene_meshes_ = false;
+    /// The global scene before the last rebuild and what only it uses.
+    struct RetiredScene {
+        IPLScene scene = nullptr;
+        std::vector<IPLInstancedMesh> instances;
+        std::vector<SceneMesh> removed;
+    };
+    RetiredScene retired_scene_;
+    /// The next reflections pass must restart Steam Audio's average.
+    bool restart_reflection_average_ = false;
+    bool reflection_listener_shifted_ = false;
     enum class SceneMeshChangeKind { Create,
                                      Remove,
                                      SetMaterial };
@@ -911,11 +928,16 @@ class ResonanceServer : public Object {
     bool _create_scene_mesh_assume_locked(SceneMeshSource& source, SceneMesh& out);
     void _keep_replaced_scene_mesh_assume_locked(uint64_t id, uint64_t replaced_id);
     void _remove_scene_mesh_assume_locked(uint64_t id);
-    /// Releases the count oldest entries of removed_scene_meshes_.
-    void _release_removed_scene_meshes_assume_locked(size_t count);
+    void _release_removed_scene_meshes_assume_locked();
+    static void _release_scene_meshes(IPLScene from, std::vector<SceneMesh>& meshes);
+    /// Moves every live mesh to a new global scene once enough removed ones wait. The caller commits it.
+    /// Returns the time in microseconds.
+    uint64_t _rebuild_scene_if_due_assume_locked();
+    /// Does not need simulation_mutex once the simulator uses the new scene.
+    void _release_retired_scene();
     void _apply_scene_mesh_material_assume_locked(uint64_t id, const IPLMaterial& material);
     static void _release_sub_scene(IPLStaticMesh& mesh_in_sub, IPLScene& sub_scene);
-    /// Drops queued changes and releases every scene mesh. The worker is stopped.
+    /// Drops queued changes and releases every scene mesh. The scene goes away next.
     void _clear_scene_meshes_assume_locked();
     /// preferred_handle if it has pathing data, else the first batch that has. The result is retained;
     /// the caller releases it.

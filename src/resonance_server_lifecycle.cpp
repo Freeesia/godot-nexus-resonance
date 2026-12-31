@@ -832,6 +832,10 @@ void ResonanceServer::_worker_thread_func() {
                 _run_direct_pass(access, current_listener, run_direct, run_refl, run_path);
             if (request.any())
                 _post_reflections_pass(request);
+            if (retired_scene_.scene) {
+                pass_lock.simulation.unlock();
+                _release_retired_scene();
+            }
         }
     }
 }
