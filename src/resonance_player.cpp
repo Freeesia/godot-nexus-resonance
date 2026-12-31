@@ -82,14 +82,7 @@ ResonanceStreamPlayback::ResonanceStreamPlayback() {
     params_current.listener_orientation.right = {1, 0, 0};
     params_current.listener_orientation.origin = {0, 0, 0};
 
-    input_ring_l.resize(resonance::kRingBufferCapacity);
-    input_ring_r.resize(resonance::kRingBufferCapacity);
-    output_ring_l.resize(resonance::kRingBufferCapacity);
-    output_ring_r.resize(resonance::kRingBufferCapacity);
-    output_ring_reverb_l.resize(resonance::kRingBufferCapacity);
-    output_ring_reverb_r.resize(resonance::kRingBufferCapacity);
-
-    // _lazy_init resizes these to the server's frame size.
+    // _lazy_init sizes the rings, and resizes these to the server's frame size.
     temp_process_buffer_l.resize(resonance::kGodotDefaultFrameSize);
     temp_process_buffer_r.resize(resonance::kGodotDefaultFrameSize);
 

@@ -178,6 +178,13 @@ void ResonanceStreamPlayback::_lazy_init_steam_audio(int ignored_rate) {
     temp_process_buffer_l.resize(frame_size_);
     temp_process_buffer_r.resize(frame_size_);
 
+    // Fyvem-Change: ring-length. A mix leaves less than one block in the input ring and less than one mix in the output
+    // rings before the next write, and the AudioServer mixes kGodotDefaultFrameSize frames at a time.
+    const size_t ring_capacity = 2u * static_cast<size_t>(std::max(frame_size_, resonance::kGodotDefaultFrameSize));
+    for (RingBuffer<float>* ring : {&input_ring_l, &input_ring_r, &output_ring_l, &output_ring_r, &output_ring_reverb_l,
+                                    &output_ring_reverb_r})
+        ring->resize(ring_capacity);
+
     const bool want_ambisonics = owner && owner->internal_wants_ambisonics_encode();
     direct_processor.initialize(context, current_sample_rate, frame_size_, order, want_ambisonics, direct_out_channels_);
 
