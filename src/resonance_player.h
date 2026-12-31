@@ -766,6 +766,13 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void _ensure_voice_sources(ResonanceServer* srv);
     void ensure_shared_reflection_on_main(ResonanceServer* srv);
     void cleanup_shared_reflection();
+    void _release_shared_reflection_effect();
+    void _batch_sync_reflection(ResonanceServer* srv);
+    bool _batch_wants_reflections() const;
+    void _note_reflection_round_silence(const ResonanceStreamPlayback* voice);
+    bool _shared_reflection_live() const {
+        return shared_reflection_state_.load(std::memory_order_acquire) == SharedReflectionState::kLive;
+    }
     static void shared_reflection_context_cleanup(void* userdata);
     void reflection_round_enter(ResonanceStreamPlayback* voice);
     void reflection_round_add(ResonanceStreamPlayback* voice);
@@ -798,7 +805,12 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     IPLAudioBuffer shared_refl_accum_{};
     IPLContext shared_refl_context_ = nullptr;
     int shared_refl_frame_size_ = 0;
-    bool shared_reflection_inited_ = false;
+    /// Fyvem-Change: reflection-memory. Main creates the effect (None to Live), the mix marks it Drained once a batch-driven
+    /// player no longer reflects and the tail has ended, and main then releases it or sets it Live again. The mix touches
+    /// the effect, the accumulator and the tail parameters only while Live.
+    enum class SharedReflectionState : uint8_t { kNone, kLive, kDrained };
+    std::atomic<SharedReflectionState> shared_reflection_state_{SharedReflectionState::kNone};
+    int refl_silent_rounds_ = 0;
     float shared_prev_conv_mix_ = 0.0f;
     float shared_prev_param_mix_ = 0.0f;
     IPLReflectionEffectParams shared_tail_params_{};

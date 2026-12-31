@@ -87,6 +87,7 @@ class ResonanceReflectionProcessor {
     /// Tail into the reflection mixer (reverb bus path).
     IPLAudioEffectState tail_apply_to_mixer(IPLReflectionEffectParams* params, IPLReflectionMixer mixer);
     int get_tail_size_samples() const;
+    int get_max_ir_samples() const { return effect_max_ir_samples_; }
     void reset_effect();
 
     /// Time inside iplReflectionEffectApply, input and tail alike: the sum and the longest single call.

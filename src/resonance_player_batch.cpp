@@ -135,6 +135,9 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
         playing_for_audio_.store(false, std::memory_order_release);
     } else if (!batch_playing_) {
         _batch_release_pathing(srv);
+        // A voice stays listed until its playback is destroyed, so nothing mixes this player when the list is empty.
+        if (batch_voices_.empty() && shared_reflection_state_.load(std::memory_order_acquire) != SharedReflectionState::kNone)
+            _release_shared_reflection_effect();
         _sync_source_simulation_activity(srv);
     } else {
         _invalidate_source_handle_if_stale(srv);
@@ -154,6 +157,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             }
             _batch_send_source_update(srv);
             _batch_sync_pathing(srv, p_delta);
+            _batch_sync_reflection(srv);
             _batch_sync_playback(srv, p_delta);
         }
     }
@@ -247,6 +251,18 @@ float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
     return cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation * (occ + (1.0f - occ) * tx_mid);
 }
 
+bool ResonancePlayer::_batch_wants_reflections() const {
+    return batch_source_reflections_ >= 0 ? batch_source_reflections_ != 0 : config_cache_.reflections_enabled != 0;
+}
+
+// Only a player that reflects, or whose tail still sounds, keeps a reflection effect. Fyvem-Change: reflection-memory.
+void ResonancePlayer::_batch_sync_reflection(ResonanceServer* srv) {
+    if (_batch_wants_reflections())
+        ensure_shared_reflection_on_main(srv);
+    else if (shared_reflection_state_.load(std::memory_order_acquire) == SharedReflectionState::kDrained)
+        _release_shared_reflection_effect();
+}
+
 // Copy of ResonancePlayer::_sync_playback_simulation_frame with show_debug_hud false (upstream v1.2.0, 8e5a75c). The caller
 // has synced the config and the voices. A player excluded from debug skips the debug overlay data.
 void ResonancePlayer::_batch_sync_playback(ResonanceServer* srv, double p_delta) {
@@ -285,7 +301,6 @@ void ResonancePlayer::_batch_sync_playback(ResonanceServer* srv, double p_delta)
 // 8e5a75c). The calculation is the same. It sends to batch_bound_voices_ instead of copying the voice list, asks the engine
 // for the viewport only for perspective correction, and leaves the voice binding to the batch tick.
 void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, ResonanceDebugData* opt_debug_out, double delta_seconds) {
-    ensure_shared_reflection_on_main(srv);
     if (!srv->is_source_spatial_output_ready(source_handle))
         return;
 
