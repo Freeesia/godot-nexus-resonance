@@ -882,9 +882,9 @@ class ResonanceServer : public Object {
         int triangle_count = 0;
     };
     std::unordered_map<uint64_t, SceneMesh> scene_meshes_;
-    /// Out of the global scene, released one pass later. Steam Audio 4.8.1 gives a released mesh's geometry id to
-    /// the next mesh, which Embree then ignores. The delay only makes that rarer: the next mesh created after the
-    /// release is still ignored.
+    /// Out of the global scene, released one pass later. Steam Audio 4.8.1 gives the geometry ids of released
+    /// meshes to the next ones, which Embree then ignores. The delay only makes that rarer: after a release, up to
+    /// as many new meshes as were released are still ignored.
     std::vector<SceneMesh> removed_scene_meshes_;
     enum class SceneMeshChangeKind { Create,
                                      Remove,
