@@ -82,6 +82,7 @@ Vector3 ResonancePlayer::_source_position() const {
 void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta) {
     batch_pose_ = p_pose;
     batch_direct_gain_ = 0.0f;
+    batch_roof_path_.ease_to(batch_roof_target_, p_delta);
     cached_effective_volume_linear_.store(std::max(p_volume_linear, 0.0f), std::memory_order_relaxed);
     if (!player_config.is_valid()) {
         playing_for_audio_.store(AudioStreamPlayer3D::is_playing(), std::memory_order_release);
@@ -236,7 +237,8 @@ float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
     _compute_listener_data(srv, listener_pos, listener_orient);
     const OcclusionData occ_data = srv->get_source_occlusion_data(source_handle);
     float attenuation;
-    _compute_attenuation(batch_pose_.origin.distance_to(listener_pos), occ_data, attenuation);
+    const float dist = batch_pose_.origin.distance_to(listener_pos);
+    _compute_attenuation(dist, occ_data, attenuation);
     const ConfigCache& c = config_cache_;
     float occ = (c.occlusion_input == 1) ? CLAMP(c.occlusion_value, 0.0f, 1.0f) : occ_data.occlusion;
     if (c.occlusion_input == 0 && !c.simulation_occlusion_enabled)
@@ -244,6 +246,9 @@ float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
     float tx_mid = (c.transmission_input == 1) ? CLAMP(c.transmission_mid, 0.0f, 1.0f) : occ_data.transmission[1];
     if (c.transmission_input == 0 && !c.simulation_transmission_enabled)
         tx_mid = 1.0f;
+    float tx_low = 0.0f;
+    float tx_high = 0.0f;
+    _apply_roof_path(dist, occ_data, tx_low, tx_mid, tx_high);
     return cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation * (occ + (1.0f - occ) * tx_mid);
 }
 
@@ -314,6 +319,7 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
+    _apply_roof_path(dist, occ_data, tx_low, tx_mid, tx_high);
 
     IPLReflectionEffectParams ignored_params{};
     bool has_reverb = srv->peek_reverb_params_likely_available(source_handle);
@@ -495,6 +501,26 @@ void ResonancePlayer::set_pathing_probe_batch(int32_t p_handle) {
     // Before the first update of the source there is nothing to fade from. Fyvem-Change: pathing-batch-select.
     if (source_handle < 0)
         batch_pathing_batch_ = batch_pathing_probe_batch_;
+}
+
+void ResonancePlayer::set_roof_path(const Vector3& p_gains, float p_length) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_roof_path: the player must be batch_driven.");
+    ERR_FAIL_COND_MSG(!p_gains.is_finite() || !std::isfinite(p_length), "ResonancePlayer.set_roof_path: the values must be finite.");
+    batch_roof_target_ = { { p_gains.x, p_gains.y, p_gains.z }, p_length };
+    if (batch_roof_path_.length <= 0.0f || !AudioStreamPlayer3D::is_playing())
+        batch_roof_path_ = batch_roof_target_;
+}
+
+void ResonancePlayer::_apply_roof_path(float p_distance, const OcclusionData& p_occ_data, float& r_low, float& r_mid, float& r_high) {
+    if (batch_roof_path_.length <= 0.0f)
+        return;
+    float attenuation;
+    float at_length;
+    _compute_attenuation(p_distance, p_occ_data, attenuation);
+    _compute_attenuation(batch_roof_path_.length, p_occ_data, at_length);
+    r_low = resonance::roof_path_transmission(r_low, batch_roof_path_.gains[0], at_length, attenuation);
+    r_mid = resonance::roof_path_transmission(r_mid, batch_roof_path_.gains[1], at_length, attenuation);
+    r_high = resonance::roof_path_transmission(r_high, batch_roof_path_.gains[2], at_length, attenuation);
 }
 
 void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) {
