@@ -778,6 +778,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void _batch_sync_reflection(ResonanceServer* srv);
     bool _batch_wants_reflections() const;
     void _batch_release_reflection(ResonanceServer* srv);
+    bool _batch_late_reverb_send(const ResonanceServer* srv) const;
     void _batch_send_reflection_update(ResonanceServer* srv);
     bool _batch_voice_has_processed() const;
     void _batch_copy_attenuation(ResonanceServer* srv, int32_t p_handle);

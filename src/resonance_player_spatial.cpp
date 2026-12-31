@@ -824,6 +824,7 @@ void ResonancePlayer::_apply_playback_coeff_refresh_from_simulation(ResonanceSer
     patched.enable_direct = resonance::playback_enable_direct(srv->is_output_direct_enabled());
     patched.enable_reverb = _playback_wet_enabled(srv);
     patched.enable_reflections = _playback_reflections();
+    patched.late_reverb_send = _batch_late_reverb_send(srv);
 
     if (resonance::playback_lod_coeff_refresh_includes_position_attenuation()) {
         Viewport* vp = get_viewport();
