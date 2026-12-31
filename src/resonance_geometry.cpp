@@ -23,6 +23,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <mutex>
 #include <phonon.h>
+#include <utility>
 #include <vector>
 
 using namespace godot;
@@ -323,115 +324,27 @@ void ResonanceGeometry::_update_viz_geometry_override() {
     viz_geometry_override->set_visible(show_geometry_override_in_viewport);
 }
 
-void ResonanceGeometry::_clear_meshes_impl(bool notify_server, bool for_shutdown) {
+void ResonanceGeometry::_forget_mesh_debug_state() {
     // Keep the static scene lookup: _create_meshes often clears and rebuilds in the same frame.
     _invalidate_topology_caches(false);
     ResonanceServer* server = ResonanceServer::get_singleton();
-
     if (server && debug_mesh_id >= 0) {
         server->unregister_debug_mesh(debug_mesh_id);
         debug_mesh_id = -1;
     }
-
-    if (server && server->is_initialized()) {
-        if (for_shutdown)
-            _detach_meshes_now(server);
-        else
-            _queue_mesh_detach(server);
-        // On shutdown the worker is already joined; do not dirty the scene or wake it.
-        if (notify_server && triangle_count > 0 && !for_shutdown) {
-            server->notify_geometry_changed(-triangle_count);
-        }
-    } else {
-        // Without a live server, release the handles without touching the scene.
-        if (dynamic_object && instanced_mesh) {
-            iplInstancedMeshRelease(&instanced_mesh);
-            instanced_mesh = nullptr;
-        }
-        if (dynamic_object && sub_scene) {
-            static_meshes.clear();
-        } else {
-            for (auto& mesh : static_meshes)
-                iplStaticMeshRelease(&mesh);
-            static_meshes.clear();
-        }
-        if (instanced_mesh)
-            iplInstancedMeshRelease(&instanced_mesh);
-    }
-
-    if (sub_scene) {
-        if (dynamic_object)
-            iplSceneCommit(sub_scene);
-        iplSceneRelease(&sub_scene);
-        sub_scene = nullptr;
-    }
-
-    static_meshes.clear();
-    instanced_mesh = nullptr;
-    triangle_count = 0;
-}
-
-// Hands every handle to the server queue; the worker detaches them from the global scene between passes.
-void ResonanceGeometry::_queue_mesh_detach(ResonanceServer* server) {
-    if (dynamic_object) {
-        if (instanced_mesh) {
-            server->cancel_pending_dynamic_instanced_mesh_transform(instanced_mesh);
-            server->queue_scene_instanced_mesh_remove(instanced_mesh, sub_scene);
-            instanced_mesh = nullptr;
-            sub_scene = nullptr;
-        }
-        // Per-mesh Remove/Release on a sub_scene can crash Phonon 4.8.x; releasing the sub_scene frees the meshes.
-        if (sub_scene) {
-            static_meshes.clear();
-            return;
-        }
-        for (auto& mesh : static_meshes)
-            iplStaticMeshRelease(&mesh);
-        static_meshes.clear();
-        return;
-    }
-    for (IPLStaticMesh mesh : static_meshes)
-        server->queue_scene_static_mesh_remove(mesh);
-    static_meshes.clear();
-}
-
-// Caller holds the simulation lock; used while the scene is torn down and the worker is gone.
-void ResonanceGeometry::_detach_meshes_now(ResonanceServer* server) {
-    // Detach the instance from the global scene before touching its sub_scene, or Phonon crashes.
-    if (dynamic_object && instanced_mesh) {
-        server->cancel_pending_dynamic_instanced_mesh_transform(instanced_mesh);
-        iplInstancedMeshRemove(instanced_mesh, server->get_scene_handle());
-        iplInstancedMeshRelease(&instanced_mesh);
-        instanced_mesh = nullptr;
-    }
-
-    IPLScene scene_for_static = dynamic_object ? sub_scene : server->get_scene_handle();
-    // Per-mesh Remove/Release on a sub_scene can crash Phonon 4.8.x; releasing the sub_scene frees the meshes.
-    if (dynamic_object && sub_scene) {
-        static_meshes.clear();
-        return;
-    }
-    for (auto& mesh : static_meshes) {
-        if (scene_for_static)
-            iplStaticMeshRemove(mesh, scene_for_static);
-        iplStaticMeshRelease(&mesh);
-    }
-    static_meshes.clear();
 }
 
 void ResonanceGeometry::_clear_meshes() {
+    _forget_mesh_debug_state();
+    const uint64_t removed = std::exchange(scene_mesh_id_, 0);
     ResonanceServer* server = ResonanceServer::get_singleton();
-    if (server && server->is_initialized()) {
-        if (!ResonanceServer::is_shutting_down()) {
-            _clear_meshes_impl(true, false);
-            return;
-        }
-        auto lock = server->scoped_simulation_lock();
-        server->apply_queued_scene_mesh_changes_assume_locked();
-        _clear_meshes_impl(false, true);
-    } else {
-        _clear_meshes_impl();
-    }
+    // Without a live server the meshes are already gone: it releases them with the scene.
+    if (!removed || !server || !server->is_initialized())
+        return;
+    if (ResonanceServer::is_shutting_down())
+        server->remove_scene_mesh_now(removed); // The worker is already joined.
+    else
+        server->queue_scene_mesh_remove(removed);
 }
 
 bool ResonanceGeometry::_is_covered_by_static_scene() const {
@@ -460,7 +373,7 @@ void ResonanceGeometry::sync_static_scene_coverage() {
         return;
     _invalidate_topology_caches();
     if (_is_covered_by_static_scene()) {
-        if (!static_meshes.empty())
+        if (scene_mesh_id_ != 0)
             _clear_meshes();
         return;
     }
@@ -474,7 +387,7 @@ void ResonanceGeometry::_create_meshes() {
         return;
 
     if (_is_covered_by_static_scene()) {
-        if (!static_meshes.empty())
+        if (scene_mesh_id_ != 0)
             _clear_meshes();
         // The serialized static scene asset already carries mesh and material; live changes do not apply.
         if (material.is_valid()) {
@@ -490,7 +403,6 @@ void ResonanceGeometry::_create_meshes() {
         return;
     }
 
-    const int previous_triangle_count = triangle_count;
     const bool use_asset_path = dynamic_object && mesh_asset.is_valid() && mesh_asset->is_valid();
     if (!use_asset_path && !_has_mesh_source())
         return;
@@ -515,17 +427,10 @@ void ResonanceGeometry::_create_meshes() {
         return;
     }
 
-    const bool created = use_asset_path ? _create_meshes_from_asset(server) : _create_meshes_from_mesh(server);
-    if (!created)
-        return;
-
-    const int net_triangles = triangle_count - previous_triangle_count;
-    if (net_triangles != 0) {
-        server->notify_geometry_changed(net_triangles);
-    } else {
-        // Same triangle count, but the replaced mesh still needs a commit.
-        server->mark_scene_commit_pending();
-    }
+    if (use_asset_path)
+        _create_meshes_from_asset(server);
+    else
+        _create_meshes_from_mesh(server);
 }
 
 static IPLSceneSettings mesh_sub_scene_settings(ResonanceServer* server) {
@@ -536,45 +441,25 @@ static IPLSceneSettings mesh_sub_scene_settings(ResonanceServer* server) {
     return settings;
 }
 
-// Builds the instance before releasing the previous mesh, so a failed rebuild keeps the old one and the
-// global triangle count stays correct. Takes ownership of new_sub and new_mesh.
-bool ResonanceGeometry::_install_dynamic_instance(ResonanceServer* server, IPLScene new_sub, IPLStaticMesh new_mesh,
-                                                  int new_triangle_count) {
-    IPLInstancedMeshSettings inst_settings{};
-    inst_settings.subScene = new_sub;
-    inst_settings.transform = ResonanceUtils::to_ipl_matrix(get_mesh_bake_transform());
-    IPLInstancedMesh new_inst = nullptr;
-    if (iplInstancedMeshCreate(server->get_scene_handle(), &inst_settings, &new_inst) != IPL_STATUS_SUCCESS) {
-        ResonanceLog::error("ResonanceGeometry: iplInstancedMeshCreate failed (dynamic).");
-        iplStaticMeshRemove(new_mesh, new_sub);
-        iplStaticMeshRelease(&new_mesh);
-        iplSceneRelease(&new_sub);
-        return false;
-    }
-
-    _clear_meshes_impl(false);
-    sub_scene = new_sub;
-    static_meshes.push_back(new_mesh);
-    instanced_mesh = new_inst;
-    server->queue_scene_instanced_mesh_add(iplInstancedMeshRetain(instanced_mesh));
-    triangle_count = new_triangle_count;
-    log_dynamic_instanced_mesh_registered(server, triangle_count);
-    return true;
+// A failed rebuild keeps the old mesh: the worker replaces it only once the new one exists.
+void ResonanceGeometry::_queue_scene_mesh(ResonanceServer* server, SceneMeshSource&& source) {
+    _forget_mesh_debug_state();
+    scene_mesh_id_ = server->queue_scene_mesh_create(std::move(source), scene_mesh_id_);
 }
 
-bool ResonanceGeometry::_create_meshes_from_asset(ResonanceServer* server) {
+void ResonanceGeometry::_create_meshes_from_asset(ResonanceServer* server) {
     const int64_t blob_sz = mesh_asset->get_size();
     const uint8_t* blob = mesh_asset->get_data_ptr();
     if (!blob || blob_sz <= 0) {
         ResonanceLog::error("ResonanceGeometry: mesh_asset has no serialized data (asset path).");
-        return false;
+        return;
     }
 
     IPLSceneSettings scene_settings = mesh_sub_scene_settings(server);
     IPLScene new_sub = nullptr;
     if (iplSceneCreate(server->get_context_handle(), &scene_settings, &new_sub) != IPL_STATUS_SUCCESS) {
         ResonanceLog::error("ResonanceGeometry: iplSceneCreate failed (asset path).");
-        return false;
+        return;
     }
 
     IPLSerializedObjectSettings serial_settings{};
@@ -584,7 +469,7 @@ bool ResonanceGeometry::_create_meshes_from_asset(ResonanceServer* server) {
     if (iplSerializedObjectCreate(server->get_context_handle(), &serial_settings, &serial_obj) != IPL_STATUS_SUCCESS) {
         ResonanceLog::error("ResonanceGeometry: iplSerializedObjectCreate failed.");
         iplSceneRelease(&new_sub);
-        return false;
+        return;
     }
 
     IPLStaticMesh new_mesh = nullptr;
@@ -593,7 +478,7 @@ bool ResonanceGeometry::_create_meshes_from_asset(ResonanceServer* server) {
     if (load_err != IPL_STATUS_SUCCESS || !new_mesh) {
         ResonanceLog::error("ResonanceGeometry: iplStaticMeshLoad failed.");
         iplSceneRelease(&new_sub);
-        return false;
+        return;
     }
 
     iplStaticMeshAdd(new_mesh, new_sub);
@@ -603,62 +488,65 @@ bool ResonanceGeometry::_create_meshes_from_asset(ResonanceServer* server) {
     }
     iplSceneCommit(new_sub);
 
-    return _install_dynamic_instance(server, new_sub, new_mesh, mesh_asset->get_triangle_count());
+    SceneMeshSource source;
+    source.sub_scene = new_sub;
+    source.mesh_in_sub = new_mesh;
+    source.transform = ResonanceUtils::to_ipl_matrix(get_mesh_bake_transform());
+    source.triangle_count = mesh_asset->get_triangle_count();
+    log_dynamic_instanced_mesh_registered(server, source.triangle_count);
+    _queue_scene_mesh(server, std::move(source));
 }
 
-bool ResonanceGeometry::_create_meshes_from_mesh(ResonanceServer* server) {
-    // Parse outside the simulation lock to keep the lock short.
-    std::vector<IPLVector3> ipl_vertices;
-    std::vector<IPLTriangle> ipl_triangles;
-    std::vector<IPLint32> ipl_mat_indices;
-    if (!append_meshes_to_ipl(ipl_vertices, ipl_triangles, ipl_mat_indices, 0))
-        return false;
+void ResonanceGeometry::_create_meshes_from_mesh(ResonanceServer* server) {
+    SceneMeshSource source;
+    if (!append_meshes_to_ipl(source.vertices, source.triangles, source.material_indices, 0))
+        return;
+    source.material = ResonanceMaterial::ipl_material_or_default(material);
+    source.triangle_count = static_cast<int>(source.triangles.size());
 
-    IPLMaterial mat_settings = ResonanceMaterial::ipl_material_or_default(material);
-
-    IPLStaticMeshSettings mesh_settings{};
-    mesh_settings.numVertices = static_cast<IPLint32>(ipl_vertices.size());
-    mesh_settings.numTriangles = static_cast<IPLint32>(ipl_triangles.size());
-    mesh_settings.numMaterials = 1;
-    mesh_settings.vertices = ipl_vertices.data();
-    mesh_settings.triangles = ipl_triangles.data();
-    mesh_settings.materials = &mat_settings;
-    mesh_settings.materialIndices = ipl_mat_indices.data();
+    const bool wants_debug_viz = server->wants_debug_reflection_viz();
+    SceneMeshSource debug_source;
+    if (wants_debug_viz)
+        debug_source = source;
 
     if (dynamic_object) {
         IPLSceneSettings scene_settings = mesh_sub_scene_settings(server);
         IPLScene new_sub = nullptr;
         if (iplSceneCreate(server->get_context_handle(), &scene_settings, &new_sub) != IPL_STATUS_SUCCESS) {
             ResonanceLog::error("ResonanceGeometry: iplSceneCreate failed (dynamic).");
-            return false;
+            return;
         }
+        IPLStaticMeshSettings mesh_settings{};
+        mesh_settings.numVertices = static_cast<IPLint32>(source.vertices.size());
+        mesh_settings.numTriangles = static_cast<IPLint32>(source.triangles.size());
+        mesh_settings.numMaterials = 1;
+        mesh_settings.vertices = source.vertices.data();
+        mesh_settings.triangles = source.triangles.data();
+        mesh_settings.materials = &source.material;
+        mesh_settings.materialIndices = source.material_indices.data();
         IPLStaticMesh new_mesh = nullptr;
         if (iplStaticMeshCreate(new_sub, &mesh_settings, &new_mesh) != IPL_STATUS_SUCCESS) {
             ResonanceLog::error("ResonanceGeometry: iplStaticMeshCreate failed (dynamic).");
             iplSceneRelease(&new_sub);
-            return false;
+            return;
         }
         iplStaticMeshAdd(new_mesh, new_sub);
         iplSceneCommit(new_sub);
-        if (!_install_dynamic_instance(server, new_sub, new_mesh, static_cast<int>(ipl_triangles.size())))
-            return false;
-    } else {
-        IPLStaticMesh new_mesh = nullptr;
-        if (iplStaticMeshCreate(server->get_scene_handle(), &mesh_settings, &new_mesh) != IPL_STATUS_SUCCESS) {
-            ResonanceLog::error("ResonanceGeometry: iplStaticMeshCreate failed (static).");
-            return false;
-        }
-        _clear_meshes_impl(false);
-        server->queue_scene_static_mesh_add(iplStaticMeshRetain(new_mesh));
-        static_meshes.push_back(new_mesh);
-        triangle_count = static_cast<int>(ipl_triangles.size());
+        source.sub_scene = new_sub;
+        source.mesh_in_sub = new_mesh;
+        source.transform = ResonanceUtils::to_ipl_matrix(get_mesh_bake_transform());
+        source.vertices = {};
+        source.triangles = {};
+        source.material_indices = {};
+        log_dynamic_instanced_mesh_registered(server, source.triangle_count);
     }
+    _queue_scene_mesh(server, std::move(source));
 
-    if (triangle_count > 0 && server->wants_debug_reflection_viz()) {
-        _store_reflection_debug_parse(std::move(ipl_vertices), std::move(ipl_triangles), std::move(ipl_mat_indices));
-        _register_reflection_debug_mesh(server, mat_settings);
+    if (wants_debug_viz) {
+        _store_reflection_debug_parse(std::move(debug_source.vertices), std::move(debug_source.triangles),
+                                      std::move(debug_source.material_indices));
+        _register_reflection_debug_mesh(server, debug_source.material);
     }
-    return true;
 }
 
 void ResonanceGeometry::_store_reflection_debug_parse(std::vector<IPLVector3>&& vertices, std::vector<IPLTriangle>&& triangles,
@@ -699,7 +587,7 @@ bool ResonanceGeometry::consume_transform_coalesce_tick() {
 }
 
 void ResonanceGeometry::_update_dynamic_transform() {
-    if (!instanced_mesh)
+    if (!scene_mesh_id_)
         return;
 
     ResonanceServer* server = ResonanceServer::get_singleton();
@@ -712,11 +600,11 @@ void ResonanceGeometry::_update_dynamic_transform() {
     // from flush_dynamic_acoustic_transform.
     if (!consume_transform_coalesce_tick())
         return;
-    server->enqueue_dynamic_instanced_mesh_transform(instanced_mesh, mat);
+    server->enqueue_dynamic_instanced_mesh_transform(scene_mesh_id_, mat);
 }
 
 void ResonanceGeometry::flush_dynamic_acoustic_transform() {
-    if (!dynamic_object || !instanced_mesh)
+    if (!dynamic_object || !scene_mesh_id_)
         return;
     ResonanceServer* server = ResonanceServer::get_singleton();
     if (!server)
@@ -724,7 +612,7 @@ void ResonanceGeometry::flush_dynamic_acoustic_transform() {
     // Goes through the worker queue too: taking simulation_mutex here stalls the main thread while the
     // worker runs reflections.
     IPLMatrix4x4 mat = ResonanceUtils::to_ipl_matrix(get_mesh_bake_transform());
-    server->flush_dynamic_instanced_mesh_transform(instanced_mesh, mat);
+    server->flush_dynamic_instanced_mesh_transform(scene_mesh_id_, mat);
 }
 
 static void _propagate_recursive(Node* from, const Ref<ResonanceMaterial>& mat, const Ref<Mesh>& geom_override) {
@@ -757,7 +645,7 @@ void ResonanceGeometry::set_material(const Ref<ResonanceMaterial>& p_material) {
     material = p_material;
 
     const resonance::GeometryMaterialUpdatePath path =
-        resonance::geometry_material_update_path(false, is_inside_tree(), !static_meshes.empty());
+        resonance::geometry_material_update_path(false, is_inside_tree(), scene_mesh_id_ != 0);
     if (path == resonance::GeometryMaterialUpdatePath::None)
         return;
     // Setting the material on live handles keeps Embree intact; a rebuild can lose dynamic occlusion.
@@ -769,19 +657,9 @@ void ResonanceGeometry::set_material(const Ref<ResonanceMaterial>& p_material) {
 
 void ResonanceGeometry::_update_material_inplace() {
     ResonanceServer* server = ResonanceServer::get_singleton();
-    if (!server || !server->is_initialized() || static_meshes.empty())
+    if (!server || !server->is_initialized() || !scene_mesh_id_)
         return;
-    if (dynamic_object && !sub_scene)
-        return;
-
-    // The worker traces a dynamic sub-scene through its instance in the global scene, so it is queued too.
-    IPLMaterial mat = ResonanceMaterial::ipl_material_or_default(material);
-    for (IPLStaticMesh mesh : static_meshes) {
-        if (!mesh)
-            continue;
-        IPLScene retained_sub_scene = dynamic_object ? iplSceneRetain(sub_scene) : nullptr;
-        server->queue_scene_static_mesh_material(iplStaticMeshRetain(mesh), retained_sub_scene, mat);
-    }
+    server->queue_scene_mesh_material(scene_mesh_id_, ResonanceMaterial::ipl_material_or_default(material));
 
     if (server->wants_debug_reflection_viz() && debug_mesh_id >= 0)
         sync_reflection_debug_viz();
@@ -896,7 +774,7 @@ void ResonanceGeometry::sync_reflection_debug_viz() {
 
 void ResonanceGeometry::refresh_geometry() {
     // Skip when the meshes are live: a needless tear-down and rebuild breaks Embree occlusion.
-    if ((dynamic_object && instanced_mesh) || (!dynamic_object && !static_meshes.empty()))
+    if (scene_mesh_id_)
         return;
     _create_meshes();
 }
@@ -907,65 +785,9 @@ void ResonanceGeometry::discard_meshes_before_scene_release() {
         server->unregister_debug_mesh(debug_mesh_id);
         debug_mesh_id = -1;
     }
-
-    // Meshes must be removed and released explicitly before the scene goes; refcounting alone does not do it.
-    if (server && server->is_initialized()) {
-        auto lock = server->scoped_simulation_lock();
-        server->apply_queued_scene_mesh_changes_assume_locked();
-        if (dynamic_object && instanced_mesh) {
-            server->cancel_pending_dynamic_instanced_mesh_transform(instanced_mesh);
-            IPLScene global_scene_handle = server->get_scene_handle();
-            iplInstancedMeshRemove(instanced_mesh, global_scene_handle);
-            iplInstancedMeshRelease(&instanced_mesh);
-            instanced_mesh = nullptr;
-            if (global_scene_handle)
-                iplSceneCommit(global_scene_handle);
-        }
-        IPLScene scene_for_static = dynamic_object ? sub_scene : server->get_scene_handle();
-        if (dynamic_object && sub_scene) {
-            static_meshes.clear();
-        } else {
-            for (auto& mesh : static_meshes) {
-                if (scene_for_static)
-                    iplStaticMeshRemove(mesh, scene_for_static);
-                iplStaticMeshRelease(&mesh);
-            }
-            static_meshes.clear();
-        }
-        if (triangle_count > 0) {
-            server->notify_geometry_changed_assume_locked(-triangle_count);
-        }
-        if (sub_scene) {
-            if (dynamic_object)
-                iplSceneCommit(sub_scene);
-            iplSceneRelease(&sub_scene);
-            sub_scene = nullptr;
-        }
-    } else {
-        if (dynamic_object && instanced_mesh) {
-            iplInstancedMeshRelease(&instanced_mesh);
-            instanced_mesh = nullptr;
-        }
-        if (dynamic_object && sub_scene) {
-            static_meshes.clear();
-        } else {
-            for (auto& mesh : static_meshes) {
-                iplStaticMeshRelease(&mesh);
-            }
-            static_meshes.clear();
-        }
-        if (instanced_mesh) {
-            iplInstancedMeshRelease(&instanced_mesh);
-        }
-        if (sub_scene) {
-            iplSceneRelease(&sub_scene);
-            sub_scene = nullptr;
-        }
-    }
-
-    static_meshes.clear();
-    instanced_mesh = nullptr;
-    triangle_count = 0;
+    const uint64_t removed = std::exchange(scene_mesh_id_, 0);
+    if (removed && server && server->is_initialized())
+        server->remove_scene_mesh_now(removed);
 }
 
 void ResonanceGeometry::_bind_methods() {

@@ -2,6 +2,7 @@
 #include "resonance_dynamic_transform_queue_policy.h"
 #include "resonance_geometry.h"
 #include "resonance_geometry_asset.h"
+#include "resonance_log.h"
 #include "resonance_scene_manager.h"
 #include "resonance_server.h"
 #include "resonance_utils.h"
@@ -186,8 +187,8 @@ uint64_t ResonanceServer::_hash_probe_data(const uint8_t* ptr, size_t size) {
     return resonance::fnv1a_hash(ptr, size);
 }
 
-void ResonanceServer::enqueue_dynamic_instanced_mesh_transform(IPLInstancedMesh mesh, const IPLMatrix4x4& transform) {
-    if (!mesh || !_ctx())
+void ResonanceServer::enqueue_dynamic_instanced_mesh_transform(uint64_t scene_mesh, const IPLMatrix4x4& transform) {
+    if (!scene_mesh || !_ctx())
         return;
     const auto t0 = std::chrono::steady_clock::now();
     DynamicInstancedTransformEntry entry{};
@@ -195,11 +196,11 @@ void ResonanceServer::enqueue_dynamic_instanced_mesh_transform(IPLInstancedMesh 
     entry.force_apply = false;
     {
         std::lock_guard<std::mutex> qlock(dynamic_instanced_transform_queue_mutex_);
-        const auto it = dynamic_instanced_transform_queue_.find(mesh);
+        const auto it = dynamic_instanced_transform_queue_.find(scene_mesh);
         if (it != dynamic_instanced_transform_queue_.end())
             entry.force_apply = resonance::dynamic_instanced_transform_force_apply_merge(it->second.force_apply,
                                                                                          entry.force_apply);
-        dynamic_instanced_transform_queue_[mesh] = entry;
+        dynamic_instanced_transform_queue_[scene_mesh] = entry;
     }
     const auto t1 = std::chrono::steady_clock::now();
     const uint64_t us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
@@ -208,58 +209,89 @@ void ResonanceServer::enqueue_dynamic_instanced_mesh_transform(IPLInstancedMesh 
     instrumentation_dynamic_transform_enqueue_events_.fetch_add(1, std::memory_order_relaxed);
 }
 
-void ResonanceServer::flush_dynamic_instanced_mesh_transform(IPLInstancedMesh mesh, const IPLMatrix4x4& transform) {
-    if (!mesh || !_ctx())
+void ResonanceServer::flush_dynamic_instanced_mesh_transform(uint64_t scene_mesh, const IPLMatrix4x4& transform) {
+    if (!scene_mesh || !_ctx())
         return;
     DynamicInstancedTransformEntry entry{};
     entry.transform = transform;
     entry.force_apply = true;
     {
         std::lock_guard<std::mutex> qlock(dynamic_instanced_transform_queue_mutex_);
-        const auto it = dynamic_instanced_transform_queue_.find(mesh);
+        const auto it = dynamic_instanced_transform_queue_.find(scene_mesh);
         if (it != dynamic_instanced_transform_queue_.end())
             entry.force_apply = resonance::dynamic_instanced_transform_force_apply_merge(it->second.force_apply,
                                                                                          entry.force_apply);
-        dynamic_instanced_transform_queue_[mesh] = entry;
+        dynamic_instanced_transform_queue_[scene_mesh] = entry;
     }
     mark_scene_commit_pending();
     _wake_phonon_worker_for_lifecycle();
 }
 
-void ResonanceServer::cancel_pending_dynamic_instanced_mesh_transform(IPLInstancedMesh mesh) {
-    if (!mesh)
-        return;
-    std::lock_guard<std::mutex> qlock(dynamic_instanced_transform_queue_mutex_);
-    dynamic_instanced_transform_queue_.erase(mesh);
-}
-
-void ResonanceServer::queue_scene_static_mesh_add(IPLStaticMesh mesh) {
-    _queue_scene_mesh_change({SceneMeshChangeKind::AddStatic, mesh, nullptr, nullptr});
-}
-
-void ResonanceServer::queue_scene_static_mesh_remove(IPLStaticMesh mesh) {
-    _queue_scene_mesh_change({SceneMeshChangeKind::RemoveStatic, mesh, nullptr, nullptr});
-}
-
-void ResonanceServer::queue_scene_instanced_mesh_add(IPLInstancedMesh mesh) {
-    _queue_scene_mesh_change({SceneMeshChangeKind::AddInstanced, nullptr, mesh, nullptr});
-}
-
-void ResonanceServer::queue_scene_instanced_mesh_remove(IPLInstancedMesh mesh, IPLScene sub_scene) {
-    _queue_scene_mesh_change({SceneMeshChangeKind::RemoveInstanced, nullptr, mesh, sub_scene});
-}
-
-void ResonanceServer::queue_scene_static_mesh_material(IPLStaticMesh mesh, IPLScene sub_scene,
-                                                       const IPLMaterial& material) {
-    SceneMeshChange change{SceneMeshChangeKind::SetStaticMaterial, mesh, nullptr, sub_scene};
-    change.material = material;
-    _queue_scene_mesh_change(change);
-}
-
-void ResonanceServer::_queue_scene_mesh_change(const SceneMeshChange& change) {
+uint64_t ResonanceServer::queue_scene_mesh_create(SceneMeshSource&& source, uint64_t replaced) {
+    SceneMeshChange change;
+    change.kind = SceneMeshChangeKind::Create;
+    change.replaced_id = replaced;
+    change.source = std::move(source);
+    int triangle_delta = change.source.triangle_count;
     {
         std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
-        scene_mesh_queue_.push_back(change);
+        change.id = ++last_scene_mesh_id_;
+        triangle_delta -= _take_scene_mesh_triangles_assume_queue_locked(replaced);
+        scene_mesh_triangles_[change.id] = change.source.triangle_count;
+    }
+    const uint64_t id = change.id;
+    _queue_scene_mesh_change(std::move(change));
+    notify_geometry_changed(triangle_delta);
+    return id;
+}
+
+void ResonanceServer::queue_scene_mesh_remove(uint64_t scene_mesh) {
+    int triangles = 0;
+    {
+        std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
+        triangles = _take_scene_mesh_triangles_assume_queue_locked(scene_mesh);
+    }
+    SceneMeshChange change;
+    change.kind = SceneMeshChangeKind::Remove;
+    change.id = scene_mesh;
+    _queue_scene_mesh_change(std::move(change));
+    notify_geometry_changed(-triangles);
+}
+
+void ResonanceServer::queue_scene_mesh_material(uint64_t scene_mesh, const IPLMaterial& material) {
+    {
+        // Steam Audio ignores a material set on a static mesh before its first commit.
+        std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
+        const auto it = _find_queued_scene_mesh_create_assume_queue_locked(scene_mesh);
+        if (it != scene_mesh_queue_.end() && !it->source.sub_scene) {
+            it->source.material = material;
+            return;
+        }
+    }
+    SceneMeshChange change;
+    change.kind = SceneMeshChangeKind::SetMaterial;
+    change.id = scene_mesh;
+    change.material = material;
+    _queue_scene_mesh_change(std::move(change));
+}
+
+void ResonanceServer::remove_scene_mesh_now(uint64_t scene_mesh) {
+    std::lock_guard<std::mutex> lock(simulation_mutex);
+    apply_queued_scene_mesh_changes_assume_locked();
+    _remove_scene_mesh_assume_locked(scene_mesh);
+    _release_removed_scene_meshes_assume_locked(removed_scene_meshes_.size());
+    int triangles = 0;
+    {
+        std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
+        triangles = _take_scene_mesh_triangles_assume_queue_locked(scene_mesh);
+    }
+    notify_geometry_changed_assume_locked(-triangles);
+}
+
+void ResonanceServer::_queue_scene_mesh_change(SceneMeshChange&& change) {
+    {
+        std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
+        scene_mesh_queue_.push_back(std::move(change));
     }
     scene_dirty.store(true, std::memory_order_release);
     _wake_phonon_worker_for_lifecycle();
@@ -270,63 +302,182 @@ bool ResonanceServer::_has_pending_scene_mesh_changes() {
     return !scene_mesh_queue_.empty();
 }
 
+bool ResonanceServer::_is_scene_mesh_create_pending(uint64_t id) {
+    std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
+    return _find_queued_scene_mesh_create_assume_queue_locked(id) != scene_mesh_queue_.end();
+}
+
+std::vector<ResonanceServer::SceneMeshChange>::iterator ResonanceServer::_find_queued_scene_mesh_create_assume_queue_locked(uint64_t id) {
+    return std::find_if(scene_mesh_queue_.begin(), scene_mesh_queue_.end(), [id](const SceneMeshChange& change) {
+        return change.kind == SceneMeshChangeKind::Create && change.id == id;
+    });
+}
+
+int ResonanceServer::_take_scene_mesh_triangles_assume_queue_locked(uint64_t id) {
+    const auto it = scene_mesh_triangles_.find(id);
+    if (it == scene_mesh_triangles_.end())
+        return 0;
+    const int triangles = it->second;
+    scene_mesh_triangles_.erase(it);
+    return triangles;
+}
+
 void ResonanceServer::apply_queued_scene_mesh_changes_assume_locked() {
     std::vector<SceneMeshChange> changes;
     {
         std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
         changes.swap(scene_mesh_queue_);
     }
-    for (SceneMeshChange& change : changes)
-        _apply_scene_mesh_change_assume_locked(change);
-}
-
-void ResonanceServer::_apply_scene_mesh_change_assume_locked(SceneMeshChange& change) {
-    switch (change.kind) {
-    case SceneMeshChangeKind::AddStatic:
-        if (scene)
-            iplStaticMeshAdd(change.static_mesh, scene);
-        iplStaticMeshRelease(&change.static_mesh);
-        break;
-    case SceneMeshChangeKind::RemoveStatic:
-        if (scene)
-            iplStaticMeshRemove(change.static_mesh, scene);
-        iplStaticMeshRelease(&change.static_mesh);
-        break;
-    case SceneMeshChangeKind::AddInstanced:
-        if (scene)
-            iplInstancedMeshAdd(change.instanced_mesh, scene);
-        iplInstancedMeshRelease(&change.instanced_mesh);
-        break;
-    case SceneMeshChangeKind::RemoveInstanced:
-        if (scene) {
-            iplInstancedMeshRemove(change.instanced_mesh, scene);
-            // The parent scene must commit the removal before the sub-scene goes away.
-            iplSceneCommit(scene);
+    const size_t removed_earlier = removed_scene_meshes_.size();
+    for (SceneMeshChange& change : changes) {
+        switch (change.kind) {
+        case SceneMeshChangeKind::Create:
+            _apply_scene_mesh_create_assume_locked(change);
+            break;
+        case SceneMeshChangeKind::Remove:
+            _remove_scene_mesh_assume_locked(change.id);
+            break;
+        case SceneMeshChangeKind::SetMaterial:
+            _apply_scene_mesh_material_assume_locked(change.id, change.material);
+            break;
         }
-        iplInstancedMeshRelease(&change.instanced_mesh);
-        if (change.sub_scene) {
-            iplSceneCommit(change.sub_scene);
-            iplSceneRelease(&change.sub_scene);
-        }
-        break;
-    case SceneMeshChangeKind::SetStaticMaterial:
-        _apply_static_mesh_material_assume_locked(change);
-        break;
+        scene_dirty.store(true, std::memory_order_release);
     }
-    scene_dirty.store(true, std::memory_order_release);
+    _release_removed_scene_meshes_assume_locked(removed_earlier);
 }
 
-void ResonanceServer::_apply_static_mesh_material_assume_locked(SceneMeshChange& change) {
+void ResonanceServer::_apply_scene_mesh_create_assume_locked(SceneMeshChange& change) {
+    SceneMesh created;
+    if (!_create_scene_mesh_assume_locked(change.source, created)) {
+        _release_sub_scene(change.source.mesh_in_sub, change.source.sub_scene);
+        _keep_replaced_scene_mesh_assume_locked(change.id, change.replaced_id);
+        return;
+    }
+    _remove_scene_mesh_assume_locked(change.replaced_id);
+    scene_meshes_[change.id] = created;
+}
+
+bool ResonanceServer::_create_scene_mesh_assume_locked(SceneMeshSource& source, SceneMesh& out) {
+    if (!scene)
+        return false;
+    out.triangle_count = source.triangle_count;
+    if (source.sub_scene) {
+        IPLInstancedMeshSettings settings{};
+        settings.subScene = source.sub_scene;
+        settings.transform = source.transform;
+        if (iplInstancedMeshCreate(scene, &settings, &out.instanced_mesh) != IPL_STATUS_SUCCESS) {
+            ResonanceLog::error("ResonanceServer: iplInstancedMeshCreate failed (dynamic geometry).");
+            return false;
+        }
+        iplInstancedMeshAdd(out.instanced_mesh, scene);
+        out.sub_scene = source.sub_scene;
+        out.static_mesh = source.mesh_in_sub;
+        return true;
+    }
+    IPLStaticMeshSettings settings{};
+    settings.numVertices = static_cast<IPLint32>(source.vertices.size());
+    settings.numTriangles = static_cast<IPLint32>(source.triangles.size());
+    settings.numMaterials = 1;
+    settings.vertices = source.vertices.data();
+    settings.triangles = source.triangles.data();
+    settings.materials = &source.material;
+    settings.materialIndices = source.material_indices.data();
+    if (iplStaticMeshCreate(scene, &settings, &out.static_mesh) != IPL_STATUS_SUCCESS) {
+        ResonanceLog::error("ResonanceServer: iplStaticMeshCreate failed (static geometry).");
+        return false;
+    }
+    iplStaticMeshAdd(out.static_mesh, scene);
+    return true;
+}
+
+// The geometry already uses the new id and its triangle count, so move the old mesh there and correct the count.
+void ResonanceServer::_keep_replaced_scene_mesh_assume_locked(uint64_t id, uint64_t replaced_id) {
+    int kept_triangles = 0;
+    auto node = scene_meshes_.extract(replaced_id);
+    if (!node.empty()) {
+        kept_triangles = node.mapped().triangle_count;
+        node.key() = id;
+        scene_meshes_.insert(std::move(node));
+    }
+    int triangle_delta = 0;
+    {
+        std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
+        const auto it = scene_mesh_triangles_.find(id);
+        if (it != scene_mesh_triangles_.end()) {
+            triangle_delta = kept_triangles - it->second;
+            it->second = kept_triangles;
+        }
+    }
+    notify_geometry_changed_assume_locked(triangle_delta);
+}
+
+void ResonanceServer::_remove_scene_mesh_assume_locked(uint64_t id) {
+    const auto it = scene_meshes_.find(id);
+    if (it == scene_meshes_.end())
+        return;
+    if (it->second.instanced_mesh)
+        iplInstancedMeshRemove(it->second.instanced_mesh, scene);
+    else
+        iplStaticMeshRemove(it->second.static_mesh, scene);
+    removed_scene_meshes_.push_back(it->second);
+    scene_meshes_.erase(it);
+}
+
+void ResonanceServer::_release_removed_scene_meshes_assume_locked(size_t count) {
+    bool has_sub_scene = false;
+    for (size_t i = 0; i < count; i++) {
+        SceneMesh& mesh = removed_scene_meshes_[i];
+        if (mesh.instanced_mesh) {
+            iplInstancedMeshRelease(&mesh.instanced_mesh);
+            has_sub_scene = true;
+        } else {
+            iplStaticMeshRelease(&mesh.static_mesh);
+        }
+    }
+    // The parent scene must commit the removal before the sub-scenes go away.
+    if (has_sub_scene)
+        iplSceneCommit(scene);
+    for (size_t i = 0; i < count; i++)
+        _release_sub_scene(removed_scene_meshes_[i].static_mesh, removed_scene_meshes_[i].sub_scene);
+    removed_scene_meshes_.erase(removed_scene_meshes_.begin(), removed_scene_meshes_.begin() + count);
+}
+
+void ResonanceServer::_release_sub_scene(IPLStaticMesh& mesh_in_sub, IPLScene& sub_scene) {
+    if (!sub_scene)
+        return;
+    iplStaticMeshRemove(mesh_in_sub, sub_scene);
+    iplStaticMeshRelease(&mesh_in_sub);
+    // Steam Audio 4.8.1 leaks an Embree mesh destroyed with its scene. The commit destroys it while the scene is alive.
+    iplSceneCommit(sub_scene);
+    iplSceneRelease(&sub_scene);
+}
+
+void ResonanceServer::_apply_scene_mesh_material_assume_locked(uint64_t id, const IPLMaterial& material) {
     constexpr IPLint32 kMaterialIndex = 0;
-    IPLScene mesh_scene = change.sub_scene ? change.sub_scene : scene;
-    if (mesh_scene) {
-        iplStaticMeshSetMaterial(change.static_mesh, mesh_scene, &change.material, kMaterialIndex);
-        if (change.sub_scene)
-            iplSceneCommit(change.sub_scene);
+    const auto it = scene_meshes_.find(id);
+    if (it == scene_meshes_.end())
+        return;
+    IPLMaterial applied = material;
+    IPLScene sub_scene = it->second.sub_scene;
+    iplStaticMeshSetMaterial(it->second.static_mesh, sub_scene ? sub_scene : scene, &applied, kMaterialIndex);
+    if (sub_scene)
+        iplSceneCommit(sub_scene);
+}
+
+void ResonanceServer::_clear_scene_meshes_assume_locked() {
+    std::vector<SceneMeshChange> changes;
+    {
+        std::lock_guard<std::mutex> qlock(scene_mesh_queue_mutex_);
+        changes.swap(scene_mesh_queue_);
+        scene_mesh_triangles_.clear();
     }
-    iplStaticMeshRelease(&change.static_mesh);
-    if (change.sub_scene)
-        iplSceneRelease(&change.sub_scene);
+    for (SceneMeshChange& change : changes)
+        _release_sub_scene(change.source.mesh_in_sub, change.source.sub_scene);
+    while (!scene_meshes_.empty())
+        _remove_scene_mesh_assume_locked(scene_meshes_.begin()->first);
+    _release_removed_scene_meshes_assume_locked(removed_scene_meshes_.size());
+    if (scene)
+        iplSceneCommit(scene);
 }
 
 // Transforms that are not due under dynamic_scene_commit_min_interval_ go back into the queue.
@@ -334,7 +485,7 @@ bool ResonanceServer::_apply_queued_dynamic_instanced_mesh_transforms_assume_loc
     if (!_ctx() || !scene)
         return false;
 
-    std::unordered_map<IPLInstancedMesh, DynamicInstancedTransformEntry> local;
+    std::unordered_map<uint64_t, DynamicInstancedTransformEntry> local;
     {
         std::lock_guard<std::mutex> qlock(dynamic_instanced_transform_queue_mutex_);
         local.swap(dynamic_instanced_transform_queue_);
@@ -374,9 +525,16 @@ bool ResonanceServer::_apply_queued_dynamic_instanced_mesh_transforms_assume_loc
         return false;
     }
 
-    for (auto& kv : local) {
-        if (kv.first)
-            iplInstancedMeshUpdateTransform(kv.first, scene, kv.second.transform);
+    for (const auto& kv : local) {
+        const auto it = scene_meshes_.find(kv.first);
+        if (it != scene_meshes_.end()) {
+            if (it->second.instanced_mesh)
+                iplInstancedMeshUpdateTransform(it->second.instanced_mesh, scene, kv.second.transform);
+        } else if (_is_scene_mesh_create_pending(kv.first)) {
+            // Queued after this tick took the scene mesh queue. try_emplace keeps a newer transform.
+            std::lock_guard<std::mutex> qlock(dynamic_instanced_transform_queue_mutex_);
+            dynamic_instanced_transform_queue_.try_emplace(kv.first, kv.second);
+        }
     }
     last_dynamic_scene_commit_time_ = now;
     mark_scene_commit_pending_assume_locked();

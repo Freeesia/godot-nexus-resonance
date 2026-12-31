@@ -994,7 +994,7 @@ void ResonanceServer::_shutdown_steam_audio() {
             iplSimulatorRelease(&simulator);
         simulator_created_with_pathing_ = false;
         _clear_static_packs_assume_locked();
-        apply_queued_scene_mesh_changes_assume_locked();
+        _clear_scene_meshes_assume_locked();
         if (scene)
             iplSceneRelease(&scene);
         // Geometry nodes that outlive the runtime never get to subtract their triangles.

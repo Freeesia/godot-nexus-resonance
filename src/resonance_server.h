@@ -82,6 +82,19 @@ struct FetchedPathingParams {
     std::array<float, resonance::kPathingFetchedShCoeffs> shCoeffs{};
 };
 
+/// What the worker needs to create the scene mesh of a live geometry. Static geometry fills the buffers; dynamic
+/// geometry fills sub_scene, committed and holding mesh_in_sub, and transform.
+struct SceneMeshSource {
+    std::vector<IPLVector3> vertices;
+    std::vector<IPLTriangle> triangles;
+    std::vector<IPLint32> material_indices;
+    IPLMaterial material{};
+    IPLScene sub_scene = nullptr;
+    IPLStaticMesh mesh_in_sub = nullptr;
+    IPLMatrix4x4 transform{};
+    int triangle_count = 0;
+};
+
 class ResonanceServer : public Object {
     GDCLASS(ResonanceServer, Object)
 
@@ -594,7 +607,7 @@ class ResonanceServer : public Object {
         bool force_apply = false;
     };
     std::mutex dynamic_instanced_transform_queue_mutex_;
-    std::unordered_map<IPLInstancedMesh, DynamicInstancedTransformEntry> dynamic_instanced_transform_queue_;
+    std::unordered_map<uint64_t, DynamicInstancedTransformEntry> dynamic_instanced_transform_queue_;
     std::atomic<uint64_t> instrumentation_main_us_dynamic_transform_enqueue_{0};
     /// Microseconds of the most recent enqueue_dynamic_instanced_mesh_transform call (main thread).
     std::atomic<uint64_t> instrumentation_main_us_last_dynamic_transform_enqueue_{0};
@@ -861,24 +874,48 @@ class ResonanceServer : public Object {
     bool _with_bake_scene(std::function<bool(IPLScene bake_scene)> bake_fn);
     /// Requires simulation_mutex; call before the scene commit. Returns true if any transform was applied.
     bool _apply_queued_dynamic_instanced_mesh_transforms_assume_locked();
-    enum class SceneMeshChangeKind { AddStatic,
-                                     RemoveStatic,
-                                     AddInstanced,
-                                     RemoveInstanced,
-                                     SetStaticMaterial };
-    struct SceneMeshChange {
-        SceneMeshChangeKind kind = SceneMeshChangeKind::AddStatic;
-        IPLStaticMesh static_mesh = nullptr;
-        IPLInstancedMesh instanced_mesh = nullptr;
+    /// Requires simulation_mutex. A live geometry's meshes in the global scene.
+    struct SceneMesh {
+        IPLStaticMesh static_mesh = nullptr; // In sub_scene when there is one, else in the global scene
         IPLScene sub_scene = nullptr;
+        IPLInstancedMesh instanced_mesh = nullptr; // Places sub_scene in the global scene
+        int triangle_count = 0;
+    };
+    std::unordered_map<uint64_t, SceneMesh> scene_meshes_;
+    /// Out of the global scene, released one pass later. Steam Audio 4.8.1 gives a released mesh's geometry id to
+    /// the next mesh, which Embree then ignores, so meshes queued in the same frame must be created first.
+    std::vector<SceneMesh> removed_scene_meshes_;
+    enum class SceneMeshChangeKind { Create,
+                                     Remove,
+                                     SetMaterial };
+    struct SceneMeshChange {
+        SceneMeshChangeKind kind = SceneMeshChangeKind::Create;
+        uint64_t id = 0;
+        uint64_t replaced_id = 0;
+        SceneMeshSource source;
         IPLMaterial material{};
     };
     std::mutex scene_mesh_queue_mutex_;
     std::vector<SceneMeshChange> scene_mesh_queue_;
-    void _queue_scene_mesh_change(const SceneMeshChange& change);
+    uint64_t last_scene_mesh_id_ = 0;
+    /// Triangles each queued or live scene mesh adds to global_triangle_count. Guarded by scene_mesh_queue_mutex_.
+    std::unordered_map<uint64_t, int> scene_mesh_triangles_;
+    void _queue_scene_mesh_change(SceneMeshChange&& change);
     bool _has_pending_scene_mesh_changes();
-    void _apply_scene_mesh_change_assume_locked(SceneMeshChange& change);
-    void _apply_static_mesh_material_assume_locked(SceneMeshChange& change);
+    bool _is_scene_mesh_create_pending(uint64_t id);
+    std::vector<SceneMeshChange>::iterator _find_queued_scene_mesh_create_assume_queue_locked(uint64_t id);
+    /// Drops the id from scene_mesh_triangles_ and returns its triangles.
+    int _take_scene_mesh_triangles_assume_queue_locked(uint64_t id);
+    void _apply_scene_mesh_create_assume_locked(SceneMeshChange& change);
+    bool _create_scene_mesh_assume_locked(SceneMeshSource& source, SceneMesh& out);
+    void _keep_replaced_scene_mesh_assume_locked(uint64_t id, uint64_t replaced_id);
+    void _remove_scene_mesh_assume_locked(uint64_t id);
+    /// Releases the count oldest entries of removed_scene_meshes_.
+    void _release_removed_scene_meshes_assume_locked(size_t count);
+    void _apply_scene_mesh_material_assume_locked(uint64_t id, const IPLMaterial& material);
+    static void _release_sub_scene(IPLStaticMesh& mesh_in_sub, IPLScene& sub_scene);
+    /// Drops queued changes and releases every scene mesh. The worker is stopped.
+    void _clear_scene_meshes_assume_locked();
     /// preferred_handle if it has pathing data, else the first batch that has. The result is retained;
     /// the caller releases it.
     IPLProbeBatch _get_pathing_batch_for_source(int32_t source_handle, int32_t preferred_handle);
@@ -951,23 +988,21 @@ class ResonanceServer : public Object {
     IPLSceneType get_scene_type() const { return steam_audio_context_ ? steam_audio_context_->get_scene_type() : IPL_SCENETYPE_DEFAULT; }
     /// For iplStaticMeshLoad, sub-scenes and bake scenes. DEFAULT when the runtime scene is CUSTOM.
     IPLSceneType get_phonon_mesh_scene_type() const { return _tracer_type_for_mesh_operations(); }
-    /// Queued for the worker, latest transform per mesh wins; does not take simulation_mutex.
-    void enqueue_dynamic_instanced_mesh_transform(IPLInstancedMesh mesh, const IPLMatrix4x4& transform);
+    /// Queued for the worker, latest transform per scene mesh wins; does not take simulation_mutex.
+    void enqueue_dynamic_instanced_mesh_transform(uint64_t scene_mesh, const IPLMatrix4x4& transform);
     /// Like enqueue, but applied on the next worker tick regardless of dynamic_scene_commit_min_interval.
-    void flush_dynamic_instanced_mesh_transform(IPLInstancedMesh mesh, const IPLMatrix4x4& transform);
-    /// Call before releasing the mesh.
-    void cancel_pending_dynamic_instanced_mesh_transform(IPLInstancedMesh mesh);
-    /// Live geometry attaches to and detaches from the global scene through these; the worker applies them in
-    /// order between passes. Each call takes ownership of one reference to every handle passed.
-    void queue_scene_static_mesh_add(IPLStaticMesh mesh);
-    void queue_scene_static_mesh_remove(IPLStaticMesh mesh);
-    void queue_scene_instanced_mesh_add(IPLInstancedMesh mesh);
-    /// sub_scene is released once the instance has left the global scene.
-    void queue_scene_instanced_mesh_remove(IPLInstancedMesh mesh, IPLScene sub_scene);
-    /// Sets material slot 0 of mesh and takes ownership of one reference to mesh and sub_scene. sub_scene is the
-    /// dynamic geometry's private scene that holds mesh, or null when mesh lives in the global scene.
-    void queue_scene_static_mesh_material(IPLStaticMesh mesh, IPLScene sub_scene, const IPLMaterial& material);
+    void flush_dynamic_instanced_mesh_transform(uint64_t scene_mesh, const IPLMatrix4x4& transform);
+    /// The worker creates, changes and removes the scene meshes of live geometry in this order between passes:
+    /// creating a mesh attaches it to the Embree scene at once, which must not overlap a commit or ray tracing.
+    /// Returns the new mesh's id. replaced (0 = none) is removed once the new mesh exists; if creating it fails,
+    /// the old mesh stays and answers to the new id. Takes ownership of the handles in source.
+    uint64_t queue_scene_mesh_create(SceneMeshSource&& source, uint64_t replaced);
+    void queue_scene_mesh_remove(uint64_t scene_mesh);
+    /// Sets material slot 0.
+    void queue_scene_mesh_material(uint64_t scene_mesh, const IPLMaterial& material);
     void apply_queued_scene_mesh_changes_assume_locked();
+    /// Removes right away instead of through the worker. Takes simulation_mutex.
+    void remove_scene_mesh_now(uint64_t scene_mesh);
 
     /// Main thread. World used for custom-scene raycasts.
     void set_physics_world(const Ref<World3D>& world);
