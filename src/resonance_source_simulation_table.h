@@ -109,6 +109,7 @@ class SourceSimulationTable {
             const auto h = static_cast<std::size_t>(handle);
             reflections_pending_[h].store(true, std::memory_order_release);
             store_outputs(h, true, true, false, takes_part_in_pathing);
+            pathing_pending_[h].store(1, std::memory_order_release);
             direct_readiness_.reset_source(handle);
         }
         std::lock_guard<std::mutex> lock(lifecycle_mutex_);
@@ -242,6 +243,17 @@ class SourceSimulationTable {
     void direct_published(int32_t handle, uint32_t readiness_generation) {
         if (fits(handle))
             direct_readiness_.mark_published(handle, readiness_generation);
+    }
+
+    /// Lock-free; true until a pathing pass has published a result, even an empty one, for the source.
+    bool is_first_pathing_pending(int32_t handle) const {
+        return takes_part_in(SourcePass::kPathing, handle) &&
+               pathing_pending_[static_cast<std::size_t>(handle)].load(std::memory_order_acquire) != 0;
+    }
+
+    void pathing_published(int32_t handle) {
+        if (fits(handle))
+            pathing_pending_[static_cast<std::size_t>(handle)].store(0, std::memory_order_release);
     }
 
     bool is_direct_ready(int32_t handle) const { return fits(handle) && direct_readiness_.is_direct_ready(handle); }
@@ -427,6 +439,7 @@ class SourceSimulationTable {
     std::vector<SourceRef> pending_removes_;
     std::vector<int32_t> pending_removed_handles_;
     std::array<std::atomic<uint8_t>, N> attach_pending_{};
+    std::array<std::atomic<uint8_t>, N> pathing_pending_{};
     std::atomic<uint32_t> lifecycle_epoch_{1};
 
     mutable std::mutex update_mutex_;
