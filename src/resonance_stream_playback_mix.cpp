@@ -1368,13 +1368,13 @@ void ResonanceStreamPlayback::_mix_emit_output_frames(AudioFrame* buffer, int32_
 
 int32_t ResonanceStreamPlayback::_mix_virtualized(AudioFrame* buffer, int32_t frames, float rate_scale,
                                                   const Ref<AudioStreamPlayback>& base) {
+    base->mix_audio(rate_scale, frames);
+    // Fyvem-Change: remove-silent. The first silent buffer fades the last output, which the reset below clears.
+    resonance::pad_output_with_cosine_underrun_fade(buffer, frames, 0, last_mix_out_l_, last_mix_out_r_, last_mix_out_valid_);
     if (!voice_was_virtual_) {
         _reset_voice_dsp_state();
         voice_was_virtual_ = true;
     }
-    base->mix_audio(rate_scale, frames);
-    // Fyvem-Change: remove-silent. The first silent buffer fades the last output instead of cutting it.
-    resonance::pad_output_with_cosine_underrun_fade(buffer, frames, 0, last_mix_out_l_, last_mix_out_r_, last_mix_out_valid_);
     last_mix_out_l_ = 0.0f;
     last_mix_out_r_ = 0.0f;
     last_mix_out_valid_ = true;
