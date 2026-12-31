@@ -966,6 +966,8 @@ int32_t ResonancePlayer::_create_simulation_source(ResonanceServer* srv) {
         return -1;
     const float eff_radius = _config_float("source_radius", 1.0f);
     const int pathing_override = _config_int("pathing_enabled_override", -1);
+    if (batch_driven_)
+        return srv->create_source_handle_without_reflections(_source_position(), eff_radius, get_path(), pathing_override);
     return srv->create_source_handle(_source_position(), eff_radius, get_path(), pathing_override);
 }
 
@@ -1121,9 +1123,10 @@ void ResonancePlayer::_block_live_convolution_and_wait() {
 
 void ResonancePlayer::_destroy_owned_sources_for_shutdown() {
     _block_live_convolution_and_wait();
+    std::vector<PendingVoiceSourceReclaim> doomed;
+    doomed.push_back({batch_reflection_handle_.load(std::memory_order_acquire), source_lifecycle_epoch_});
     cleanup_shared_reflection();
     _detach_playback_source_retains();
-    std::vector<PendingVoiceSourceReclaim> doomed;
     if (source_handle >= 0) {
         PendingVoiceSourceReclaim idle;
         idle.handle = source_handle;
@@ -1216,6 +1219,8 @@ void ResonancePlayer::_release_shared_reflection_effect() {
     shared_refl_context_ = nullptr;
     shared_refl_frame_size_ = 0;
     shared_reflection_state_.store(SharedReflectionState::kNone, std::memory_order_release);
+    batch_reflection_handle_.store(-1, std::memory_order_release);
+    batch_reflections_audible_ = false;
     shared_tail_have_ = false;
     shared_tail_source_ = -1;
     shared_tail_ir_gen_ = 0;
@@ -1263,8 +1268,9 @@ bool ResonancePlayer::shared_reflection_is_parametric() const {
 bool ResonancePlayer::shared_reflection_tail_applyable(const ResonanceServer* srv) const {
     if (!srv || !_shared_reflection_live())
         return false;
-    return resonance::emitter_tail_applyable(shared_tail_have_, shared_tail_source_, source_handle, shared_tail_ir_gen_,
-                                             srv->get_source_ir_generation(source_handle));
+    const int32_t reflection_source = _reflection_source_handle();
+    return resonance::emitter_tail_applyable(shared_tail_have_, shared_tail_source_, reflection_source, shared_tail_ir_gen_,
+                                             srv->get_source_ir_generation(reflection_source));
 }
 
 int ResonancePlayer::shared_reflection_tail_samples() const {
@@ -1366,7 +1372,8 @@ bool ResonancePlayer::reflection_try_apply(ResonanceStreamPlayback* voice, bool&
         return false;
     }
     IPLReflectionEffectParams params{};
-    const bool fetched = srv->fetch_reverb_params(source_handle, params, nullptr);
+    const int32_t reflection_source = _reflection_source_handle();
+    const bool fetched = srv->fetch_reverb_params(reflection_source, params, nullptr);
     if (!fetched) {
         if (!shared_reflection_tail_applyable(srv)) {
             refl_apply_reader_ = -1;
@@ -1416,8 +1423,8 @@ bool ResonancePlayer::reflection_try_apply(ResonanceStreamPlayback* voice, bool&
     if (fed) {
         shared_tail_params_ = params;
         shared_tail_have_ = true;
-        shared_tail_source_ = source_handle;
-        shared_tail_ir_gen_ = srv->get_source_ir_generation(source_handle);
+        shared_tail_source_ = reflection_source;
+        shared_tail_ir_gen_ = srv->get_source_ir_generation(reflection_source);
     }
     refl_apply_reader_ = -1;
     return fed;
@@ -1438,7 +1445,7 @@ bool ResonancePlayer::reflection_try_drain_tail(ResonanceStreamPlayback* voice, 
     refl_round_applied_ = true;
 
     IPLReflectionEffectParams params{};
-    if (!srv->fetch_reverb_params(source_handle, params, nullptr))
+    if (!srv->fetch_reverb_params(_reflection_source_handle(), params, nullptr))
         params = shared_tail_params_;
     // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
     const int refl_type = srv->get_source_reflection_type();

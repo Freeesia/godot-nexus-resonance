@@ -1482,8 +1482,9 @@ int32_t ResonanceStreamPlayback::_mix(AudioFrame* buffer, float rate_scale, int3
         const int32_t owned_source = get_voice_source_handle();
         const bool may_convolve = resonance::voice_may_convolve_source(owned_source, current_source_handle);
         IPLReflectionEffectParams fetched_params{};
-        const bool fetch_ok = may_convolve && srv_guard->fetch_reverb_params(current_source_handle, fetched_params, nullptr);
         ResonancePlayer* owner = owner_player();
+        const int32_t reflection_source = owner ? owner->_reflection_source_handle() : current_source_handle;
+        const bool fetch_ok = may_convolve && srv_guard->fetch_reverb_params(reflection_source, fetched_params, nullptr);
         const bool tail_applyable = owner && owner->shared_reflection_tail_applyable(srv_guard);
         if (resonance::reflection_decoder_should_wait_for_first_params(params_current.enable_reverb,
                                                                        params_current.enable_reflections, may_convolve, fetch_ok,

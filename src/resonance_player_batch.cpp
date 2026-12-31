@@ -39,6 +39,8 @@ bool same_source_update(const ResonanceServer::SourceUpdateParams& a, const Reso
 } // namespace
 
 void ResonancePlayer::set_batch_driven(bool p_enable) {
+    ERR_FAIL_COND_MSG(batch_driven_ && !p_enable && source_handle >= 0,
+                      "ResonancePlayer.set_batch_driven: the source of a batch-driven player has no reflections.");
     batch_driven_ = p_enable;
     batch_update_sent_ = false;
     batch_playing_known_ = false;
@@ -137,7 +139,8 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
         _batch_release_pathing(srv);
         // A voice stays listed until its playback is destroyed, so nothing mixes this player when the list is empty.
         if (batch_voices_.empty() && shared_reflection_state_.load(std::memory_order_acquire) != SharedReflectionState::kNone)
-            _release_shared_reflection_effect();
+            _batch_release_reflection(srv);
+        _batch_send_reflection_update(srv);
         _sync_source_simulation_activity(srv);
     } else {
         _invalidate_source_handle_if_stale(srv);
@@ -151,6 +154,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             if (source_handle != batch_source_handle_ || batch_voices_ != batch_bound_voices_) {
                 _ensure_voice_sources(srv);
                 _setup_attenuation(srv);
+                _batch_copy_attenuation(srv, batch_reflection_handle_.load(std::memory_order_relaxed));
                 batch_source_handle_ = source_handle;
                 batch_bound_voices_ = batch_voices_;
                 batch_update_sent_ = false;
@@ -257,10 +261,78 @@ bool ResonancePlayer::_batch_wants_reflections() const {
 
 // Only a player that reflects, or whose tail still sounds, keeps a reflection effect. Fyvem-Change: reflection-memory.
 void ResonancePlayer::_batch_sync_reflection(ResonanceServer* srv) {
-    if (_batch_wants_reflections())
-        ensure_shared_reflection_on_main(srv);
-    else if (shared_reflection_state_.load(std::memory_order_acquire) == SharedReflectionState::kDrained)
-        _release_shared_reflection_effect();
+    if (!_batch_wants_reflections()) {
+        batch_reflections_audible_ = false;
+        if (shared_reflection_state_.load(std::memory_order_acquire) == SharedReflectionState::kDrained)
+            _batch_release_reflection(srv);
+        _batch_send_reflection_update(srv);
+        return;
+    }
+    ensure_shared_reflection_on_main(srv);
+    int32_t handle = batch_reflection_handle_.load(std::memory_order_relaxed);
+    if (handle < 0 && _shared_reflection_live()) {
+        handle = srv->create_source_handle(batch_pose_.origin, 0.0f, String(), 0);
+        _batch_copy_attenuation(srv, handle);
+        batch_reflection_sent_.handle = -1;
+        batch_reflection_handle_.store(handle, std::memory_order_release);
+    }
+    _batch_send_reflection_update(srv);
+    IPLReflectionEffectParams ignored{};
+    batch_reflections_audible_ = handle >= 0 && (batch_reflections_audible_ || !_batch_voice_has_processed() ||
+                                                 srv->fetch_reverb_params(handle, ignored));
+}
+
+bool ResonancePlayer::_batch_voice_has_processed() const {
+    for (const ResonanceStreamPlayback* pb : batch_bound_voices_) {
+        if (pb && pb->instrumentation_blocks_processed.load(std::memory_order_relaxed) > 0)
+            return true;
+    }
+    return false;
+}
+
+// The mix no longer uses the effect or the source: the state is Drained, or no voice is left.
+void ResonancePlayer::_batch_release_reflection(ResonanceServer* srv) {
+    const int32_t handle = batch_reflection_handle_.load(std::memory_order_relaxed);
+    _release_shared_reflection_effect();
+    srv->destroy_source_handle(handle);
+}
+
+// A reflections-only source: no pathing, occlusion or transmission. Fyvem-Change: reflection-source.
+void ResonancePlayer::_batch_send_reflection_update(ResonanceServer* srv) {
+    const int32_t handle = batch_reflection_handle_.load(std::memory_order_relaxed);
+    if (handle < 0)
+        return;
+    ResonanceServer::SourceUpdateParams params = _build_source_update_params(srv, -1);
+    params.reflections_enabled_override = _batch_wants_reflections() ? 1 : 0;
+    params.pathing_enabled_override = 0;
+    params.simulation_occlusion_enabled = false;
+    params.simulation_transmission_enabled = false;
+    _batch_send_update(srv, handle, params, batch_reflection_sent_);
+}
+
+// The extra sources use the distance model of source_handle (_setup_attenuation).
+void ResonancePlayer::_batch_copy_attenuation(ResonanceServer* srv, int32_t p_handle) {
+    const AttenuationSetupCache& a = attenuation_setup_cache_;
+    if (p_handle < 0 || !a.valid)
+        return;
+    PackedFloat32Array curve;
+    curve.resize(a.num_curve_samples);
+    for (int i = 0; i < a.num_curve_samples; i++)
+        curve[i] = a.curve_samples[i];
+    srv->set_source_attenuation_callback_data(p_handle, a.mode, a.min_distance, a.max_distance, curve);
+}
+
+// Fyvem-Change: direct-pass-interval. An unchanged update would still make the worker run a direct pass.
+void ResonancePlayer::_batch_send_update(ResonanceServer* srv, int32_t p_handle, const ResonanceServer::SourceUpdateParams& p_params,
+                                         SentUpdate& r_sent) {
+    if (r_sent.handle == p_handle && same_source_update(p_params, r_sent.params))
+        return;
+    if (srv->uses_batch_source_updates())
+        srv->enqueue_source_update(p_handle, p_params);
+    else if (!srv->try_update_source(p_handle, p_params))
+        return;
+    r_sent.handle = p_handle;
+    r_sent.params = p_params;
 }
 
 // Copy of ResonancePlayer::_sync_playback_simulation_frame with show_debug_hud false (upstream v1.2.0, 8e5a75c). The caller
@@ -331,9 +403,10 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
 
     IPLReflectionEffectParams ignored_params{};
-    bool has_reverb = srv->peek_reverb_params_likely_available(source_handle);
+    const int32_t reflection_source = _reflection_source_handle();
+    bool has_reverb = srv->peek_reverb_params_likely_available(reflection_source);
     if (!has_reverb)
-        has_reverb = srv->fetch_reverb_params(source_handle, ignored_params);
+        has_reverb = srv->fetch_reverb_params(reflection_source, ignored_params);
 
     const bool direct_enabled = resonance::playback_enable_direct(srv->is_output_direct_enabled());
     const bool reverb_enabled = _playback_wet_enabled(srv);
@@ -356,14 +429,13 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     // Per-source hybrid reflections carry their own tail, so the source leaves the shared listener reverb.
     // Fyvem-Change: source-reflection-late-send. Per-source convolution reflections end at the IR length and the shared
     // listener reverb carries the rest.
-    if (batch_source_reflections_ == 1) {
+    if (batch_source_reflections_ == 1 && batch_reflections_audible_) {
         if (srv->get_source_reflection_type() == resonance::kReflectionConvolution)
             new_params.late_reverb_send = true;
         else
             new_params.reverb_send = false;
     }
 
-    const bool initialized = srv->is_initialized();
     for (ResonanceStreamPlayback* pb : batch_bound_voices_) {
         if (!pb)
             continue;
@@ -372,11 +444,6 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
             const int32_t owned = pb->get_voice_source_handle();
             if (owned >= 0) {
                 voice.source_handle = owned;
-                if (initialized) {
-                    IPLReflectionEffectParams params{};
-                    voice.has_valid_reverb =
-                        srv->peek_reverb_params_likely_available(owned) || srv->fetch_reverb_params(owned, params);
-                }
             } else {
                 voice.source_handle = -1;
                 voice.has_valid_reverb = false;
@@ -527,21 +594,13 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
             if (p.handle < 0)
                 batch_pathing_batch_ = batch_pathing_probe_batch_;
         } else {
-            p.incoming = srv->create_source_handle(batch_pose_.origin, 0.0f, String(), 1);
+            p.incoming = srv->create_source_handle_without_reflections(batch_pose_.origin, 0.0f, String(), 1);
             if (p.incoming >= 0) {
                 batch_pathing_incoming_batch_ = batch_pathing_probe_batch_;
                 batch_pathing_incoming_ready_ = false;
                 batch_pathing_sent_[1].handle = -1;
                 p.weight = 0.0f;
-                // The pathing uses the distance model of source_handle (_setup_attenuation).
-                const AttenuationSetupCache& a = attenuation_setup_cache_;
-                if (a.valid) {
-                    PackedFloat32Array curve;
-                    curve.resize(a.num_curve_samples);
-                    for (int i = 0; i < a.num_curve_samples; i++)
-                        curve[i] = a.curve_samples[i];
-                    srv->set_source_attenuation_callback_data(p.incoming, a.mode, a.min_distance, a.max_distance, curve);
-                }
+                _batch_copy_attenuation(srv, p.incoming);
             }
         }
     }
@@ -602,16 +661,7 @@ void ResonancePlayer::_batch_send_pathing_update(ResonanceServer* srv, int32_t p
     params.reflections_enabled_override = 0;
     params.simulation_occlusion_enabled = false;
     params.simulation_transmission_enabled = false;
-    // Fyvem-Change: direct-pass-interval. An unchanged update would still make the worker run a direct pass.
-    SentPathingUpdate& sent = batch_pathing_sent_[p_handle == batch_pathing_.incoming ? 1 : 0];
-    if (sent.handle == p_handle && same_source_update(params, sent.params))
-        return;
-    if (srv->uses_batch_source_updates())
-        srv->enqueue_source_update(p_handle, params);
-    else if (!srv->try_update_source(p_handle, params))
-        return;
-    sent.handle = p_handle;
-    sent.params = params;
+    _batch_send_update(srv, p_handle, params, batch_pathing_sent_[p_handle == batch_pathing_.incoming ? 1 : 0]);
 }
 
 PackedFloat32Array ResonanceServer::get_batch_direct_gains() const {

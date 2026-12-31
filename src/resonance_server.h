@@ -805,6 +805,8 @@ class ResonanceServer : public Object {
     void _start_resource_pool();
     bool _pooled_reflection_effect_matches(IPLContext context, const ReflectionEffectRecipe& recipe) const;
     static IPLSourceSettings _player_source_settings();
+    int32_t _create_source_handle(Vector3 position, float radius, const String& pathing_owner_path,
+                                  int pathing_enabled_override, bool listener_reverb_slot, bool with_reflections);
     void _stop_and_join_worker();
     void _shutdown_steam_audio();
     /// Caller holds AudioServer::lock.
@@ -1282,6 +1284,10 @@ class ResonanceServer : public Object {
     /// without pathing never warn about missing pathing data. listener_reverb_slot uses the reserved slot.
     int32_t create_source_handle(Vector3 position, float radius, const String& pathing_owner_path = String(),
                                  int pathing_enabled_override = -1, bool listener_reverb_slot = false);
+    /// Fyvem-Change: reflection-source. A source for the direct and pathing simulation only: Steam Audio allocates the
+    /// reflection buffers of a source when it is created. Its updates must carry reflections_enabled_override 0.
+    int32_t create_source_handle_without_reflections(Vector3 position, float radius, const String& pathing_owner_path,
+                                                     int pathing_enabled_override);
     /// True while the cap error was logged and the source count is still at max_simulation_sources.
     bool simulation_source_cap_blocks_create() const;
     void destroy_source_handle(int32_t handle);

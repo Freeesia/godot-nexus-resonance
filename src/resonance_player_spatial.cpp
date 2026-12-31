@@ -365,7 +365,7 @@ ResonanceServer::SourceUpdateParams ResonancePlayer::_build_source_update_params
     params.baked_endpoint_radius = resonance::kBakedEndpointRadius;
     params.pathing_probe_batch_handle = pathing_batch;
     params.simulation_active = _source_simulation_wanted();
-    params.reflections_enabled_override = c.reflections_enabled;
+    params.reflections_enabled_override = batch_driven_ ? 0 : c.reflections_enabled; // Fyvem-Change: reflection-source.
     // Fyvem-Change: pathing-batch-select. A pathing-only source carries the pathing.
     params.pathing_enabled_override = (batch_driven_ && batch_pathing_.handle >= 0) ? 0 : c.pathing_enabled_override;
     params.occlusion_type_override = c.occlusion_type_override;
@@ -600,7 +600,7 @@ PlaybackParameters ResonancePlayer::_build_playback_params(const Vector3& listen
     new_params.listener_orientation = listener_orient;
     new_params.enable_direct = direct_enabled;
     new_params.enable_reverb = reverb_enabled;
-    new_params.enable_reflections = c.reflections_enabled != 0;
+    new_params.enable_reflections = _playback_reflections();
     new_params.has_valid_reverb = has_reverb;
     new_params.spatial_blend = c.spatial_blend;
     new_params.use_ambisonics_encode = c.use_ambisonics_encode;
@@ -823,7 +823,7 @@ void ResonancePlayer::_apply_playback_coeff_refresh_from_simulation(ResonanceSer
 
     patched.enable_direct = resonance::playback_enable_direct(srv->is_output_direct_enabled());
     patched.enable_reverb = _playback_wet_enabled(srv);
-    patched.enable_reflections = config_cache_.reflections_enabled != 0;
+    patched.enable_reflections = _playback_reflections();
 
     if (resonance::playback_lod_coeff_refresh_includes_position_attenuation()) {
         Viewport* vp = get_viewport();
