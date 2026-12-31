@@ -299,11 +299,6 @@ bool ResonanceSceneManager::load_scene_data(IPLContext ctx, IPLScene* out_scene,
         return false;
     }
 
-    if (*out_scene) {
-        iplSceneRelease(out_scene);
-        *out_scene = nullptr;
-    }
-
     IPLSerializedObjectSettings serialSettings{};
     serialSettings.data = (IPLbyte*)pba.ptr();
     serialSettings.size = pba.size();

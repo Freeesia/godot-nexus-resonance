@@ -246,6 +246,8 @@ inline uint64_t fnv1a_hash(const uint8_t* data, size_t size) {
 }
 /// Triangles of removed meshes that may wait for the next scene rebuild.
 constexpr int kMaxRemovedSceneTriangles = 200000;
+/// A mesh takes about 10 KB besides its triangles, as much as this many triangles.
+constexpr int kRemovedSceneMeshTriangles = 70;
 /// Voices beyond this are missing from the audio thread's lock-free snapshot.
 constexpr int kMaxPlayerPolyphonySnapshot = 32;
 

@@ -522,11 +522,11 @@ void ResonanceServer::_run_reflections_pass_locked(resonance::SimulationAccess a
     inputs.irradianceMinDistance = realtime_irradiance_min_distance;
     inputs.pathingVisCallback = (pathing_enabled && debug_pathing.load(std::memory_order_acquire)) ? _pathing_vis_callback : nullptr;
     inputs.pathingUserData = (pathing_enabled && debug_pathing.load(std::memory_order_acquire)) ? static_cast<void*>(this) : nullptr;
-    // Steam Audio restarts its reflection average when the scene version differs, but a rebuilt scene counts from 1
-    // again. It also restarts when the listener moves by more than 0.1 mm.
-    if (request.run_reflections && std::exchange(restart_reflection_average_, false))
-        reflection_listener_shifted_ = !reflection_listener_shifted_;
     if (shared_reflections) {
+        // Steam Audio restarts its reflection average when the scene version differs, but a rebuilt scene counts from 1
+        // again. It also restarts when the listener moves by more than 0.1 mm.
+        if (request.run_reflections && std::exchange(restart_reflection_average_, false))
+            reflection_listener_shifted_ = !reflection_listener_shifted_;
         IPLSimulationSharedInputs reflection_inputs = inputs;
         if (reflection_listener_shifted_)
             reflection_inputs.listener.origin.y += 0.001f;

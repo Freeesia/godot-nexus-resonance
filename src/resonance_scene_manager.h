@@ -65,8 +65,8 @@ class ResonanceSceneManager {
     ResonanceSceneManager& operator=(ResonanceSceneManager&&) = delete;
 
     void save_scene_data(IPLContext ctx, IPLScene scene, const String& filename);
-    /// Releases a non-null *out_scene first. Returns true when a scene was installed: the loaded one, or an empty
-    /// fallback with out_global_triangle_count at 0 when iplSceneLoad fails.
+    /// Returns true when a scene was installed: the loaded one, or an empty fallback with out_global_triangle_count at 0
+    /// when iplSceneLoad fails.
     bool load_scene_data(IPLContext ctx, IPLScene* out_scene, IPLSimulator sim,
                          IPLSceneType scene_type, IPLEmbreeDevice embree, IPLRadeonRaysDevice radeon,
                          const String& filename, std::atomic<int>* out_global_triangle_count);

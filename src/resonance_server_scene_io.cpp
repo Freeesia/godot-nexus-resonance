@@ -142,6 +142,7 @@ void ResonanceServer::load_scene_data(String filename) {
         _clear_scene_meshes_assume_locked();
         iplSceneRelease(&scene);
         scene = loaded;
+        restart_reflection_average_ = true;
         global_triangle_count.store(triangles.load(), std::memory_order_release);
     }
     call_deferred("_deferred_refresh_all_geometry_after_scene_load");
@@ -479,8 +480,10 @@ void ResonanceServer::_release_scene_meshes(IPLScene from, std::vector<SceneMesh
 }
 
 uint64_t ResonanceServer::_rebuild_scene_if_due_assume_locked() {
+    const int removed_triangles =
+        removed_scene_triangles_ + static_cast<int>(removed_scene_meshes_.size()) * resonance::kRemovedSceneMeshTriangles;
     if (_scene_type() != IPL_SCENETYPE_EMBREE || !scene_dirty.load(std::memory_order_acquire) ||
-        (!discard_removed_scene_meshes_ && removed_scene_triangles_ < resonance::kMaxRemovedSceneTriangles))
+        (!discard_removed_scene_meshes_ && removed_triangles < resonance::kMaxRemovedSceneTriangles))
         return 0;
     const auto t0 = std::chrono::steady_clock::now();
     IPLSceneSettings settings{};
