@@ -338,7 +338,9 @@ uint64_t ResonanceServer::_worker_fetch_occlusion_into_back(resonance::Simulatio
             num_tx_rays = snapshot->num_transmission_rays;
             source_origin = ResonanceUtils::to_ipl_vector3(snapshot->position);
             have_source_pose = true;
-            cd.data.place = { { source_origin.x, source_origin.y, source_origin.z },
+            // A source that rests keeps the results of its last direct pass; without a place the next pass is not eased.
+            if (source_table_.takes_part_in(resonance::SourcePass::kDirect, handle))
+                cd.data.place = { { source_origin.x, source_origin.y, source_origin.z },
                               { _direct_pass_listener.x, _direct_pass_listener.y, _direct_pass_listener.z },
                               snapshot->play_serial };
         }
