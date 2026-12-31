@@ -1502,7 +1502,7 @@ int32_t ResonanceStreamPlayback::_mix(AudioFrame* buffer, float rate_scale, int3
         const bool fetch_ok = may_convolve && srv_guard->fetch_reverb_params(current_source_handle, fetched_params, nullptr);
         ResonancePlayer* owner = owner_player();
         const bool tail_applyable = owner && owner->shared_reflection_tail_applyable(srv_guard);
-        if (resonance::reflection_decoder_should_wait_for_first_params(params_current.enable_reverb,
+        if (resonance::reflection_decoder_should_wait_for_first_params(input_started, params_current.enable_reverb,
                                                                        params_current.enable_reflections, may_convolve, fetch_ok,
                                                                        tail_applyable)) {
             for (int32_t i = 0; i < frames; i++) {
