@@ -426,6 +426,7 @@ ResonanceServer::ReflectionsPassRequest ResonanceServer::_run_direct_pass(resona
         IPLSimulationSharedInputs inputs{};
         inputs.listener = current_listener;
         iplSimulatorSetSharedInputs(simulator, IPL_SIMULATIONFLAGS_DIRECT, &inputs);
+        _direct_pass_listener = inputs.listener.origin;
     }
 
     bool scene_graph_committed = false;

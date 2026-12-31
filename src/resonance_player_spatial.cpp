@@ -365,6 +365,8 @@ ResonanceServer::SourceUpdateParams ResonancePlayer::_build_source_update_params
     params.baked_endpoint_radius = resonance::kBakedEndpointRadius;
     params.pathing_probe_batch_handle = pathing_batch;
     params.simulation_active = _source_simulation_wanted();
+    if (batch_driven_)
+        params.play_serial = play_serial_;
     params.reflections_enabled_override = c.reflections_enabled;
     // Fyvem-Change: pathing-batch-select. A pathing-only source carries the pathing.
     params.pathing_enabled_override = (batch_driven_ && !_own_source_carries_pathing()) ? 0 : c.pathing_enabled_override;

@@ -33,7 +33,7 @@ bool same_source_update(const ResonanceServer::SourceUpdateParams& a, const Reso
            a.occlusion_type_override == b.occlusion_type_override && a.simulation_occlusion_enabled == b.simulation_occlusion_enabled &&
            a.simulation_transmission_enabled == b.simulation_transmission_enabled && a.direct_mix_level == b.direct_mix_level &&
            a.reflections_mix_level == b.reflections_mix_level && a.pathing_mix_level == b.pathing_mix_level &&
-           a.simulation_active == b.simulation_active;
+           a.simulation_active == b.simulation_active && a.play_serial == b.play_serial;
 }
 
 } // namespace
@@ -94,10 +94,8 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
     // Only play() and the stops in this file change the playing state while voices are registered. A stop with no voice
     // to soft-stop leaves the list empty, so the engine is asked again then.
     const bool replayed = play_serial_ != batch_play_serial_;
-    if (replayed) {
+    if (replayed)
         batch_internal_stopped_ = false;
-        batch_transmission_ease_.restart();
-    }
     if (replayed || batch_voices_.empty() || !batch_playing_known_) {
         batch_playing_ = AudioStreamPlayer3D::is_playing();
         batch_playing_known_ = true;
@@ -159,9 +157,24 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             _batch_send_source_update(srv);
             _batch_sync_pathing(srv, p_delta);
             _batch_sync_playback(srv, p_delta);
+        } else {
+            _batch_attenuate_without_source(srv);
         }
     }
     batch_tick_active_ = false;
+}
+
+// Fyvem-Change: pathing-blend. At max_simulation_sources a voice has no source and plays its input as it is. The node
+// volume then carries the distance attenuation, so that a far sound does not play as if it were near.
+void ResonancePlayer::_batch_attenuate_without_source(ResonanceServer* srv) {
+    _ensure_config_valid();
+    Vector3 listener_pos;
+    IPLCoordinateSpace3 listener_orient;
+    _compute_listener_data(srv, listener_pos, listener_orient);
+    float attenuation;
+    _compute_attenuation(batch_pose_.origin.distance_to(listener_pos), srv->get_source_occlusion_data(-1), attenuation);
+    const float volume = cached_effective_volume_linear_.load(std::memory_order_relaxed);
+    cached_effective_volume_linear_.store(volume * attenuation, std::memory_order_relaxed);
 }
 
 // The finished and tail-drain handling of _process. Returns true when it stopped the node.
@@ -519,7 +532,7 @@ void ResonancePlayer::set_roof_path(const Vector3& p_gains, float p_length) {
 void ResonancePlayer::_batch_ease_transmission(ResonanceServer* srv, double p_delta) {
     const OcclusionData occ_data = srv->get_source_occlusion_data(source_handle);
     batch_transmission_ = batch_transmission_ease_.step(
-        { occ_data.transmission[0], occ_data.transmission[1], occ_data.transmission[2] }, occ_data.occlusion, p_delta);
+        { occ_data.transmission[0], occ_data.transmission[1], occ_data.transmission[2] }, occ_data.occlusion, occ_data.place, p_delta);
 }
 
 void ResonancePlayer::_apply_eased_transmission(float& r_low, float& r_mid, float& r_high) const {
