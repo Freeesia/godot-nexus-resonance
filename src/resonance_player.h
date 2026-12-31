@@ -758,7 +758,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     Vector3 _source_position() const;
     bool _batch_finish_or_drain(ResonanceServer* srv, double p_delta);
     void _batch_send_source_update(ResonanceServer* srv);
-    void _batch_attenuate_without_source(ResonanceServer* srv);
+    void _batch_play_without_source(ResonanceServer* srv);
     void _batch_sync_pathing(ResonanceServer* srv, double p_delta);
     void _batch_send_pathing_update(ResonanceServer* srv, int32_t p_handle, int32_t p_batch);
     void _batch_release_pathing(ResonanceServer* srv);
