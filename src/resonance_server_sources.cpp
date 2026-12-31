@@ -366,10 +366,33 @@ static float IPLCALL distance_attenuation_callback(IPLfloat32 distance, void* us
 
 // Fyvem-Change: pathing-edge-fade. distance is the path length from probe to probe.
 static float IPLCALL pathing_attenuation_callback(IPLfloat32 distance, void* userData) {
-    const ResonanceServer::AttenuationCallbackContext* ctx = static_cast<const ResonanceServer::AttenuationCallbackContext*>(userData);
-    std::lock_guard<std::recursive_mutex> lock(*ctx->mutex);
-    return distance_attenuation_callback(distance, userData) * ctx->pathing_source_gain *
-           resonance::pathing_edge_gain(ctx->pathing_range - distance, ctx->pathing_fade);
+    ResonanceServer::AttenuationCallbackContext* ctx = static_cast<ResonanceServer::AttenuationCallbackContext*>(userData);
+    float gain = 1.0f;
+    {
+        std::lock_guard<std::recursive_mutex> lock(*ctx->mutex);
+        const resonance::PathingEdgeFade& edge = ctx->pathing_edge;
+        gain = ctx->pathing_source_gain *
+               resonance::pathing_edge_gain_at(edge, ctx->pathing_listener->x, ctx->pathing_listener->z) *
+               resonance::pathing_edge_gain(edge.path_range - distance, edge.fade);
+        ctx->pathing_found = true;
+    }
+    return distance_attenuation_callback(distance, userData) * gain;
+}
+
+void ResonanceServer::_begin_pathing_pass(const IPLVector3& listener) {
+    std::lock_guard<std::recursive_mutex> lock(_attenuation_callback_mutex);
+    _pathing_pass_listener = listener;
+    for (auto& [handle, entry] : _source_attenuation_entries) {
+        if (entry)
+            entry->ctx.pathing_found = false;
+    }
+}
+
+bool ResonanceServer::_pathing_outputs_are_new(int32_t handle) {
+    std::lock_guard<std::recursive_mutex> lock(_attenuation_callback_mutex);
+    const auto it = _source_attenuation_entries.find(handle);
+    return it == _source_attenuation_entries.end() || !it->second || !it->second->ctx.pathing_tracked ||
+           it->second->ctx.pathing_found;
 }
 
 ResonanceServer::SourceUpdateParams ResonanceServer::_default_new_source_params() const {
@@ -455,8 +478,6 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
     inputs.directivity.callback = nullptr;
     inputs.directivity.userData = nullptr;
 
-    const resonance::PathingEdgeFade edge = probe_batch_registry_.get_pathing_edge_fade(params.pathing_probe_batch_handle);
-
     // The callback userData must stay valid through iplSourceSetInputs.
     bool have_callback_entry = false;
     AttenuationCallbackContext* callback_ctx = nullptr;
@@ -464,16 +485,17 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
         std::lock_guard<std::recursive_mutex> cb_lock(_attenuation_callback_mutex);
         auto it = _source_attenuation_entries.find(handle);
         if (it != _source_attenuation_entries.end() && it->second && it->second->data) {
+            it->second->ctx.pathing_tracked = false;
             AttenuationCallbackData* pdata = it->second->data.get();
             if (pdata->mode == 1 || pdata->mode == 2) {
                 have_callback_entry = true;
                 AttenuationEntry& entry = *it->second;
                 entry.ctx.mutex = &_attenuation_callback_mutex;
                 entry.ctx.data = pdata;
-                entry.ctx.pathing_range = edge.path_range;
-                entry.ctx.pathing_fade = edge.fade;
+                entry.ctx.pathing_edge = probe_batch_registry_.get_pathing_edge_fade(params.pathing_probe_batch_handle);
                 entry.ctx.pathing_source_gain =
-                    resonance::pathing_edge_gain_for_source(edge, params.position.x, params.position.z);
+                    resonance::pathing_edge_gain_at(entry.ctx.pathing_edge, params.position.x, params.position.z);
+                entry.ctx.pathing_listener = &_pathing_pass_listener;
                 callback_ctx = &entry.ctx;
             }
         }
@@ -506,6 +528,11 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
         resonance::sim_distance_model_for_pathing(da_enabled, params.attenuation_mode);
     const resonance::SimDistanceModelKind reflections_kind = resonance::sim_distance_model_for_reflections(
         da_enabled, params.attenuation_mode, params.use_distance_curve_for_reflections);
+
+    if (callback_ctx) {
+        std::lock_guard<std::recursive_mutex> cb_lock(_attenuation_callback_mutex);
+        callback_ctx->pathing_tracked = pathing_kind == resonance::SimDistanceModelKind::Callback;
+    }
 
     int eff_occlusion_type = occlusion_type;
     if (params.occlusion_type_override == 0 || params.occlusion_type_override == 1)
@@ -576,7 +603,7 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
         static_cast<int>(sim_flags) & (static_cast<int>(IPL_SIMULATIONFLAGS_REFLECTIONS) | static_cast<int>(IPL_SIMULATIONFLAGS_PATHING));
     const bool split = want_reflections && want_pathing &&
                        (resonance::sim_distance_models_need_split_wet_set_inputs(reflections_kind, pathing_kind) ||
-                        (edge.fade > 0.0f && pathing_kind == resonance::SimDistanceModelKind::Callback));
+                        pathing_kind == resonance::SimDistanceModelKind::Callback);
     if (split) {
         apply_distance_model(inputs.distanceAttenuationModel, reflections_kind);
         inputs.flags = static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_REFLECTIONS);

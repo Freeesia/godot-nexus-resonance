@@ -42,6 +42,7 @@
 #include "resonance_mixer_processor.h"
 #include "resonance_os_thread_id.h"
 #include "resonance_owner_link.h"
+#include "resonance_pathing_edge_fade_policy.h"
 #include "resonance_processor_direct.h"
 #include "resonance_processor_path.h"
 #include "resonance_processor_reflection.h"
@@ -199,12 +200,12 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
         int32_t handle = -1;
         /// Gain of the last block; 0 lets the lane take another source.
         float gain = 0.0f;
-        /// Last path params, reused while live params are stale; their SH coeffs point into tail_sh_coeffs.
+        /// Last path params, reused while live params are stale; their SH coeffs point into tail_coeffs.
         IPLPathEffectParams tail_params{};
         bool tail_have_params = false;
         uint32_t tail_param_epoch = 0;
         /// Own copy of the SH coeffs (order 3 at most): the server may swap its caches while the tail still plays.
-        std::array<float, 16> tail_sh_coeffs{};
+        resonance::PathingCoeffs tail_coeffs{};
         void reset(int32_t p_handle);
     };
     std::array<PathingLane, 2> pathing_lanes_;
@@ -271,6 +272,8 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     float prev_conv_reflections_mix_level_ = 0.0f;
     float prev_parametric_reflections_mix_level_ = 0.0f; // Parametric and hybrid
     float prev_pathing_mix_level_ = 0.0f;
+    /// Fyvem-Change: pathing-edge-fade. See pathing_presence_step.
+    float pathing_presence_ = 1.0f;
 
     int no_reverb_warn_count = 0;
 
@@ -359,7 +362,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     // Fyvem-Change: pathing-occluded-share. The pathing mix scaled by the occluded share of the direct path.
     float _pathing_level() const;
     bool _apply_pathing_lane(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs, PathingLane& lane, float gain,
-                             float& out_dbg);
+                             bool& has_path, float& out_dbg);
     void _process_passthrough_block();
     void _sync_params();
     void _note_mix_timing(int32_t frames);

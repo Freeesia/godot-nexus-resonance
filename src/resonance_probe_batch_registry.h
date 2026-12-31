@@ -59,7 +59,7 @@ class ResonanceProbeBatchRegistry {
     /// Kept until the batch is removed. Ignored for an unknown handle.
     void set_pathing_edge_fade(int32_t handle, const resonance::PathingEdgeFade& edge);
 
-    /// No fade for a handle without one.
+    /// Of the batch resolve_pathing_batch picks for the handle. No fade for a batch without one.
     resonance::PathingEdgeFade get_pathing_edge_fade(int32_t handle) const;
 
     /// Null for an unknown handle.
@@ -79,6 +79,7 @@ class ResonanceProbeBatchRegistry {
 
   private:
     static bool is_reflection_type_compatible(int baked_type, int reflection_type);
+    resonance::PathingBatchLookup _resolve_pathing_lookup_locked(int32_t preferred_handle) const;
     int32_t _reuse_loaded_batch_locked(uint64_t data_hash);
     IPLProbeBatch _forget_handle_locked(int32_t handle);
     void _clear_bookkeeping_locked();
