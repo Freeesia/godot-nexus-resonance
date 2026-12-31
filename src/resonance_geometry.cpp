@@ -338,13 +338,10 @@ void ResonanceGeometry::_clear_meshes() {
     _forget_mesh_debug_state();
     const uint64_t removed = std::exchange(scene_mesh_id_, 0);
     ResonanceServer* server = ResonanceServer::get_singleton();
-    // Without a live server the meshes are already gone: it releases them with the scene.
-    if (!removed || !server || !server->is_initialized())
+    // The server releases every mesh with the scene, so a shutdown leaves nothing to do here.
+    if (!removed || !server || !server->is_initialized() || ResonanceServer::is_shutting_down())
         return;
-    if (ResonanceServer::is_shutting_down())
-        server->remove_scene_mesh_now(removed); // The worker is already joined.
-    else
-        server->queue_scene_mesh_remove(removed);
+    server->queue_scene_mesh_remove(removed);
 }
 
 bool ResonanceGeometry::_is_covered_by_static_scene() const {

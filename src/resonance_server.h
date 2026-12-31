@@ -883,7 +883,8 @@ class ResonanceServer : public Object {
     };
     std::unordered_map<uint64_t, SceneMesh> scene_meshes_;
     /// Out of the global scene, released one pass later. Steam Audio 4.8.1 gives a released mesh's geometry id to
-    /// the next mesh, which Embree then ignores, so meshes queued in the same frame must be created first.
+    /// the next mesh, which Embree then ignores. The delay only makes that rarer: the next mesh created after the
+    /// release is still ignored.
     std::vector<SceneMesh> removed_scene_meshes_;
     enum class SceneMeshChangeKind { Create,
                                      Remove,
@@ -958,7 +959,6 @@ class ResonanceServer : public Object {
     void unregister_ipl_context_client(void* key);
 
     IPLContext get_context_handle() const { return steam_audio_context_ ? steam_audio_context_->get_context() : nullptr; }
-    IPLScene get_scene_handle() const { return scene; }
     IPLSimulator get_simulator_handle() const { return simulator; }
     IPLEmbreeDevice get_embree_device_handle() const { return steam_audio_context_ ? steam_audio_context_->get_embree_device() : nullptr; }
     IPLOpenCLDevice get_opencl_device_handle() const { return steam_audio_context_ ? steam_audio_context_->get_opencl_device() : nullptr; }
@@ -1021,7 +1021,6 @@ class ResonanceServer : public Object {
     /// Never from the audio thread: the worker holds this lock through RunReflections.
     void lock_simulation() { simulation_mutex.lock(); }
     void unlock_simulation() { simulation_mutex.unlock(); }
-    std::unique_lock<std::mutex> scoped_simulation_lock() { return std::unique_lock<std::mutex>(simulation_mutex); }
     /// For main-thread debug drawing; retry later when it does not own the lock.
     std::unique_lock<std::mutex> try_scoped_simulation_lock() {
         return std::unique_lock<std::mutex>(simulation_mutex, std::try_to_lock);

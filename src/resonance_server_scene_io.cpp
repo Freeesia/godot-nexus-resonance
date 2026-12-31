@@ -349,8 +349,11 @@ void ResonanceServer::apply_queued_scene_mesh_changes_assume_locked() {
 void ResonanceServer::_apply_scene_mesh_create_assume_locked(SceneMeshChange& change) {
     SceneMesh created;
     if (!_create_scene_mesh_assume_locked(change.source, created)) {
-        _release_sub_scene(change.source.mesh_in_sub, change.source.sub_scene);
         _keep_replaced_scene_mesh_assume_locked(change.id, change.replaced_id);
+        // A material set while the new static mesh was queued went into its source.
+        if (!change.source.sub_scene)
+            _apply_scene_mesh_material_assume_locked(change.id, change.source.material);
+        _release_sub_scene(change.source.mesh_in_sub, change.source.sub_scene);
         return;
     }
     _remove_scene_mesh_assume_locked(change.replaced_id);
