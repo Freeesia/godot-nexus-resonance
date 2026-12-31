@@ -217,8 +217,9 @@ constexpr float kCustomSceneOcclusionRayStartEpsilon = 1e-2f;
 constexpr int kMaxOcclusionSamples = 64;
 constexpr int kMaxSimulationSources = 32;
 constexpr int kMaxOcclusionSamplesUserMax = 128;
-/// Also the size of the per-source-handle caches.
-constexpr int kMaxSimulationSourcesUserMax = 128;
+/// Also the size of the per-source-handle caches. Fyvem-Change: pathing-blend. A batch-driven player holds up to two
+/// sources: its own and one for the second probe batch.
+constexpr int kMaxSimulationSourcesUserMax = 256;
 /// Simulator slots on top of max_simulation_sources, kept free for the listener reverb source.
 constexpr int kListenerReverbSourceSlots = 1;
 /// Enforced by ResonanceProbeBatchRegistry.
