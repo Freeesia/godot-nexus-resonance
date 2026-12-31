@@ -1319,7 +1319,8 @@ class ResonanceServer : public Object {
     /// Sets the ResonancePlayers update_batch drives, in the order of its sources. A freed player leaves an empty slot.
     void set_batch_players(const TypedArray<Node>& players);
     /// Blends the pathing of every batch-driven player from its own probe batch (set_pathing_probe_batch) to next_handle,
-    /// 0 to 1. The weight may follow the listener; next_handle -1 or weight 0 ends the blend (Fyvem-Change: pathing-blend).
+    /// 0 to 1. The weight may follow the listener; next_handle -1 or weight 0 ends the blend. The voices follow at 1 per
+    /// 0.5 s, so keep a batch loaded that long after its share is 0 (Fyvem-Change: pathing-blend).
     void set_batch_pathing_blend(int32_t next_handle, float weight);
     int32_t get_batch_pathing_next() const { return batch_pathing_next_; }
     float get_batch_pathing_weight() const { return batch_pathing_weight_; }

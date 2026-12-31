@@ -7,7 +7,7 @@ TEST_CASE("without a next batch the pathing moves over to the current one", "[pa
     const PathingBlend blend{ 5, -1, 0.0f };
     REQUIRE(blend.beside(5) == 5);
     REQUIRE(blend.beside(4) == 5);
-    REQUIRE(blend.incoming_weight(4, 5) == 1.0f);
+    REQUIRE(blend.incoming_weight(4, 5, 0.0f) == 1.0f);
 }
 
 TEST_CASE("the weight stays the same when the game swaps the two batches", "[pathing][blend]") {
@@ -16,13 +16,14 @@ TEST_CASE("the weight stays the same when the game swaps the two batches", "[pat
     const PathingBlend after{ 5, 4, 0.3f };
     REQUIRE(before.beside(4) == 5);
     REQUIRE(after.beside(4) == 5);
-    REQUIRE(before.incoming_weight(4, 5) == Approx(0.7f));
-    REQUIRE(after.incoming_weight(4, 5) == Approx(0.7f));
+    REQUIRE(before.incoming_weight(4, 5, 0.7f) == Approx(0.7f));
+    REQUIRE(after.incoming_weight(4, 5, 0.7f) == Approx(0.7f));
 }
 
 TEST_CASE("a batch the game no longer wants fades out", "[pathing][blend]") {
-    REQUIRE(PathingBlend{ 4, -1, 0.0f }.incoming_weight(4, 5) == 0.0f);
-    REQUIRE(PathingBlend{ 6, -1, 0.0f }.incoming_weight(4, 5) == 0.0f);
+    REQUIRE(PathingBlend{ 4, -1, 0.0f }.incoming_weight(4, 5, 0.7f) == 0.0f);
+    REQUIRE(PathingBlend{ 6, -1, 0.0f }.incoming_weight(4, 5, 0.3f) == 0.0f);
+    REQUIRE(PathingBlend{ 6, -1, 0.0f }.incoming_weight(4, 5, 0.7f) == 1.0f);
     REQUIRE(PathingBlend{ -1, -1, 0.0f }.beside(4) == -1);
 }
 

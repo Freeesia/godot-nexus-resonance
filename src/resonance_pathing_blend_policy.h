@@ -29,11 +29,13 @@ struct PathingBlend {
         return of_next > of_current ? next : current;
     }
 
-    /// Weight of p_incoming against p_held. 0 when neither has a share, so that p_incoming can make way.
-    float incoming_weight(int32_t p_held, int32_t p_incoming) const {
+    /// Weight of p_incoming against p_held. When the game wants neither, the louder one now takes over, and then makes way.
+    float incoming_weight(int32_t p_held, int32_t p_incoming, float p_weight) const {
         const float incoming = share(p_incoming);
         const float sum = incoming + share(p_held);
-        return sum > 0.0f ? incoming / sum : 0.0f;
+        if (sum <= 0.0f)
+            return p_weight < 0.5f ? 0.0f : 1.0f;
+        return incoming / sum;
     }
 };
 
