@@ -1,4 +1,4 @@
-# Fyvem: Windows x86_64 and Linux x86_64 builds. A <upstream>-fyvem.<n> tag (no leading v) publishes the addon zip as a release.
+# Fyvem: Windows x86_64, Linux x86_64 and macOS arm64 builds. A <upstream>-fyvem.<n> tag (no leading v) publishes the addon zip as a release.
 name: Fyvem build
 
 on:
@@ -32,6 +32,13 @@ jobs:
             platform: windows
             python: python
             phonon: windows-x64/phonon.dll
+          # Without a deployment target the library requires the runner's macOS. 11.0 matches Steam Audio and Godot.
+          - name: macOS arm64
+            os: macos-26
+            platform: macos
+            python: python3
+            phonon: osx/libphonon.dylib
+            scons-flags: arch=arm64 macos_deployment_target=11.0
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -43,6 +50,8 @@ jobs:
           submodules: recursive
 
       - name: Install SCons
+        env:
+          PIP_BREAK_SYSTEM_PACKAGES: 1 # The macOS runner's Python is managed by Homebrew.
         run: ${{ matrix.python }} -m pip install scons
 
       - name: Cache Steam Audio SDK
@@ -78,7 +87,7 @@ jobs:
       - name: Build
         env:
           SCONS_CACHE: ${{ github.workspace }}/.scons-cache
-        run: scons platform=${{ matrix.platform }} target=template_release build_tests=0 -j4
+        run: scons platform=${{ matrix.platform }} target=template_release build_tests=0 ${{ matrix.scons-flags }} -j4
 
       - name: Remove MSVC link outputs
         if: matrix.platform == 'windows'
@@ -110,7 +119,7 @@ jobs:
 
       - name: Create addon zip
         run: |
-          for p in linux windows; do
+          for p in linux windows macos; do
             mkdir -p addons/nexus_resonance/bin/$p
             cp artifacts/bin-$p/* addons/nexus_resonance/bin/$p/
           done
@@ -130,4 +139,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --title "$GITHUB_REF_NAME" --notes "FYVEM_CHANGES.md の変更を加えた Nexus Resonance。Windows x86_64・Linux x86_64。"
+        run: gh release create "$GITHUB_REF_NAME" "$ZIP" "$ZIP.sha256" --title "$GITHUB_REF_NAME" --notes "FYVEM_CHANGES.md の変更を加えた Nexus Resonance。Windows x86_64・Linux x86_64・macOS arm64。"
