@@ -6,7 +6,7 @@
 
 | ID | 目的 | Fyvem の Issue | 取り込み元 | 主に触るファイル | 状態 |
 |---|---|---|---|---|---|
-| `remove-silent` | 鳴っている音源を消した瞬間や、シミュレーションを作り直す間に、音が大きく鳴らないようにする。音源の番号がなくなった声は、入力を距離の減衰も遮蔽もなしでそのまま出し、プレーヤーが先に消えると音量も 1 に戻っていた。番号を外すときに声を休ませ、最後の値から 1 ブロックで絞る | #53 | 自作 | `src/resonance_player.cpp`、`src/resonance_stream_playback_mix.cpp` | 有効 |
+| `remove-silent` | 鳴っている音源を消した瞬間や、シミュレーションを作り直す間に、音が大きく鳴らないようにする。音源の番号がなくなった声は、入力を距離の減衰も遮蔽もなしでそのまま出し、プレーヤーが先に消えると音量も 1 に戻っていた。番号を外すときに声を休ませ、最後の値から最大 128 サンプル（約 3 ms）で絞る | #53 | 自作 | `src/resonance_player.cpp`、`src/resonance_stream_playback_mix.cpp` | 有効 |
 | `reflections-join` | 鳴っている音に音源ごとの反射を付けたとき、最初の反射の結果が届くまでの約 0.1 秒、音が途切れないようにする。頭が欠けないように最初の結果を待つのは、まだ何も鳴らしていない声だけにする | #53 | 自作 | `src/resonance_reflection_fetch_policy.h`、`src/resonance_stream_playback_mix.cpp` | 有効 |
 | `godot48-bindings` | Godot 4.8 は拡張が親クラスのメンバーを定義し直すことを許さない（godotengine/godot#123752）。`ResonancePlayer` の `set_stream`・`get_stream`・`play`・`stop`・`ATTENUATION_DISABLED` の登録をやめ、`set_resonance_stream`・`get_resonance_stream`・`play_stream`（既存）・`stop_stream` で使う。`ATTENUATION_DISABLED` は親の同じ値（3）を使う。`stream` のプロパティで設定した流れは `play_stream` が包む | #53 | 自作（上流の Issue undomick/godot-nexus-resonance#26） | `src/resonance_player_binding.cpp` | 有効 |
 | `no-tan` | AMD TrueAudio Next（`TrueAudioNext.dll`・`GPUUtilities.dll`）を `.gdextension` の依存・書き出し・ビルドの複製から外す。GPU の畳み込み・レイの計算は使わない | #53 | 自作 | `addons/nexus_resonance/nexus_resonance.gdextension`、`addons/nexus_resonance/editor/nexus_resonance_export_plugin.gd`、`SConstruct` | 有効 |
