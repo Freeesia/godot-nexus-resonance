@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 #if defined(_WIN32) && defined(_MSC_VER)
 #include <excpt.h>
@@ -428,7 +429,8 @@ ResonanceServer::ReflectionsPassRequest ResonanceServer::_run_direct_pass(resona
     bool scene_graph_committed = false;
     uint64_t us_scene_graph = 0;
     if (full) {
-        us_scene_graph = _commit_simulator_scene_graph_if_dirty_assume_locked(&scene_graph_committed);
+        const uint64_t us_rebuild = _rebuild_scene_if_due_assume_locked();
+        us_scene_graph = us_rebuild + _commit_simulator_scene_graph_if_dirty_assume_locked(&scene_graph_committed);
         uint64_t us_commit = 0;
         if (scene_graph_committed)
             us_commit = _ipl_simulator_commit_assume_locked();
@@ -520,13 +522,18 @@ void ResonanceServer::_run_reflections_pass_locked(resonance::SimulationAccess a
     inputs.irradianceMinDistance = realtime_irradiance_min_distance;
     inputs.pathingVisCallback = (pathing_enabled && debug_pathing.load(std::memory_order_acquire)) ? _pathing_vis_callback : nullptr;
     inputs.pathingUserData = (pathing_enabled && debug_pathing.load(std::memory_order_acquire)) ? static_cast<void*>(this) : nullptr;
-    IPLSimulationFlags sim_flags = static_cast<IPLSimulationFlags>(0);
-    if (shared_reflections)
-        sim_flags = static_cast<IPLSimulationFlags>(sim_flags | IPL_SIMULATIONFLAGS_REFLECTIONS);
+    if (shared_reflections) {
+        // Steam Audio restarts its reflection average when the scene version differs, but a rebuilt scene counts from 1
+        // again. It also restarts when the listener moves by more than 0.1 mm.
+        if (request.run_reflections && std::exchange(restart_reflection_average_, false))
+            reflection_listener_shifted_ = !reflection_listener_shifted_;
+        IPLSimulationSharedInputs reflection_inputs = inputs;
+        if (reflection_listener_shifted_)
+            reflection_inputs.listener.origin.y += 0.001f;
+        iplSimulatorSetSharedInputs(simulator, IPL_SIMULATIONFLAGS_REFLECTIONS, &reflection_inputs);
+    }
     if (shared_pathing)
-        sim_flags = static_cast<IPLSimulationFlags>(sim_flags | IPL_SIMULATIONFLAGS_PATHING);
-    if (sim_flags != 0)
-        iplSimulatorSetSharedInputs(simulator, sim_flags, &inputs);
+        iplSimulatorSetSharedInputs(simulator, IPL_SIMULATIONFLAGS_PATHING, &inputs);
 
     bool execute_run_reflections = request.run_reflections;
     const resonance::ReflectionPassInputs reflection_pass_inputs = _reflection_pass_inputs(access, inputs);

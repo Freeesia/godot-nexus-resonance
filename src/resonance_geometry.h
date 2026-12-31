@@ -15,6 +15,7 @@
 namespace godot {
 
 class ResonanceServer;
+struct SceneMeshSource;
 
 class ResonanceGeometry : public Node3D {
     GDCLASS(ResonanceGeometry, Node3D)
@@ -29,12 +30,8 @@ class ResonanceGeometry : public Node3D {
 
     MeshInstance3D* viz_geometry_override = nullptr; // Editor only
 
-    std::vector<IPLStaticMesh> static_meshes;
-
-    IPLScene sub_scene = nullptr;
-    IPLInstancedMesh instanced_mesh = nullptr; // Places sub_scene in the global scene
-
-    int triangle_count = 0;
+    /// The worker creates and owns the meshes; see ResonanceServer::queue_scene_mesh_create. 0 = none.
+    uint64_t scene_mesh_id_ = 0;
     int debug_mesh_id = -1; // RayTraceDebugContext mesh id
 
     /// Per instance, so one busy mover cannot starve the others as a global round-robin would.
@@ -47,22 +44,20 @@ class ResonanceGeometry : public Node3D {
     int server_init_retry_count_ = 0;
 
     void _create_meshes();
-    bool _create_meshes_from_asset(ResonanceServer* server);
-    bool _create_meshes_from_mesh(ResonanceServer* server);
+    void _create_meshes_from_asset(ResonanceServer* server);
+    void _create_meshes_from_mesh(ResonanceServer* server);
     bool _has_mesh_source() const;
-    bool _install_dynamic_instance(ResonanceServer* server, IPLScene new_sub, IPLStaticMesh new_mesh, int new_triangle_count);
+    void _queue_scene_mesh(ResonanceServer* server, SceneMeshSource&& source);
     /// True for static geometry outside the editor while a ResonanceStaticScene in this tree holds a valid asset.
     bool _is_covered_by_static_scene() const;
     void _schedule_retry_create_meshes_when_server_ready();
     void _deferred_retry_create_meshes();
     void _clear_meshes();
-    /// Swaps the material on the existing IPLStaticMesh handles without a rebuild.
+    /// Swaps the material on the scene mesh without a rebuild.
     void _update_material_inplace();
     void _propagate_material_and_geometry_to_descendants();
-    /// Does not lock: the caller holds the simulation lock when the scene is touched.
-    /// notify_server = false leaves triangle accounting to the caller. for_shutdown skips the per-node
-    /// iplSceneCommit because the server releases the scene once.
-    void _clear_meshes_impl(bool notify_server = true, bool for_shutdown = false);
+    /// Drops what belongs to the current scene mesh, which the caller then replaces or removes.
+    void _forget_mesh_debug_state();
     void _update_dynamic_transform();
     /// include_static_scene_query = false keeps the cached static scene lookup, which survives an IPL teardown.
     void _invalidate_topology_caches(bool include_static_scene_query = true);
@@ -83,8 +78,6 @@ class ResonanceGeometry : public Node3D {
                                        std::vector<IPLint32>&& mat_indices);
     bool _reflection_debug_parse_is_current() const;
     void _register_reflection_debug_mesh(ResonanceServer* server, const IPLMaterial& mat);
-    void _queue_mesh_detach(ResonanceServer* server);
-    void _detach_meshes_now(ResonanceServer* server);
 
   protected:
     static void _bind_methods();

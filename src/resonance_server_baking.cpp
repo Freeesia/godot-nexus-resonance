@@ -19,6 +19,7 @@
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <set>
+#include <string>
 
 using namespace godot;
 
@@ -76,6 +77,15 @@ bool clone_sub_scene_as_instanced(IPLContext ctx, IPLScene dest, IPLScene src_su
     out_subs.push_back(new_sub);
     out_instanced.push_back(inst);
     return true;
+}
+
+// The content is part of the key: a map can be exported again under the same paths.
+std::string static_pack_key(const Ref<ResonanceGeometryAsset>& asset, const Transform3D& transform) {
+    const uint64_t content = resonance::fnv1a_hash(asset->get_data_ptr(), static_cast<size_t>(asset->get_size()));
+    std::string key(asset->get_path().utf8().get_data());
+    key.append(reinterpret_cast<const char*>(&transform), sizeof(transform));
+    key.append(reinterpret_cast<const char*>(&content), sizeof(content));
+    return key;
 }
 } // namespace
 
@@ -170,31 +180,12 @@ bool ResonanceServer::_has_bake_static_scene_assets() const {
     return false;
 }
 
-void ResonanceServer::_release_static_pack_assume_locked(RuntimeStaticPack& pack) {
-    if (pack.debug_id >= 0) {
+void ResonanceServer::_remove_static_pack_assume_locked(const RuntimeStaticPack& pack) {
+    if (pack.debug_id >= 0)
         ray_trace_debug_context_.unregister_mesh(pack.debug_id);
-        pack.debug_id = -1;
-    }
-    if (pack.instanced && scene) {
-        iplInstancedMeshRemove(pack.instanced, scene);
-        iplInstancedMeshRelease(&pack.instanced);
-        // The parent scene must commit the removal before the sub-scene is edited.
-        iplSceneCommit(scene);
-    }
-    pack.instanced = nullptr;
-    if (pack.mesh_in_sub && pack.sub_scene) {
-        iplStaticMeshRemove(pack.mesh_in_sub, pack.sub_scene);
-        iplStaticMeshRelease(&pack.mesh_in_sub);
-        // Steam Audio 4.8.1 leaks an Embree mesh destroyed with its scene. The commit destroys it while the scene is alive.
-        iplSceneCommit(pack.sub_scene);
-    }
-    pack.mesh_in_sub = nullptr;
-    if (pack.sub_scene) {
-        iplSceneRelease(&pack.sub_scene);
-        pack.sub_scene = nullptr;
-    }
-    pack.asset_id = ObjectID();
-    pack.godot_transform = Transform3D();
+    iplInstancedMeshRemove(pack.instanced, scene);
+    removed_scene_meshes_.push_back({pack.mesh_in_sub, pack.sub_scene, pack.instanced, pack.transform, pack.tri_count, pack.key});
+    removed_scene_triangles_ += pack.tri_count;
     if (pack.tri_count > 0) {
         const int sub = pack.tri_count;
         const int prev = global_triangle_count.fetch_sub(sub, std::memory_order_release);
@@ -203,7 +194,6 @@ void ResonanceServer::_release_static_pack_assume_locked(RuntimeStaticPack& pack
         _runtime_static_triangle_count -= sub;
         if (_runtime_static_triangle_count < 0)
             _runtime_static_triangle_count = 0;
-        pack.tri_count = 0;
     }
     scene_dirty.store(true, std::memory_order_release);
 }
@@ -213,8 +203,10 @@ void ResonanceServer::_clear_static_packs_assume_locked() {
         std::lock_guard<std::mutex> queue_lock(static_pack_queue_mutex_);
         static_pack_queue_.clear();
     }
-    for (auto& kv : _runtime_static_packs) {
-        _release_static_pack_assume_locked(kv.second);
+    if (!_runtime_static_packs.empty())
+        discard_removed_scene_meshes_ = true;
+    for (const auto& kv : _runtime_static_packs) {
+        _remove_static_pack_assume_locked(kv.second);
     }
     _runtime_static_packs.clear();
     _runtime_static_triangle_count = 0;
@@ -226,6 +218,9 @@ bool ResonanceServer::_create_instanced_static_pack_assume_locked(const Ref<Reso
     if (!asset.is_valid() || !asset->is_valid() || !scene || !_ctx())
         return false;
 
+    out.key = static_pack_key(asset, transform);
+    const auto removed = std::find_if(removed_scene_meshes_.begin(), removed_scene_meshes_.end(),
+                                      [&out](const SceneMesh& mesh) { return mesh.pack_key == out.key; });
     std::vector<IPLStaticMesh> meshes;
     std::vector<IPLStaticMesh> meshes_in_sub;
     std::vector<IPLScene> subs;
@@ -237,9 +232,20 @@ bool ResonanceServer::_create_instanced_static_pack_assume_locked(const Ref<Reso
     std::atomic<int> unused_gtc{0};
     std::atomic<bool> unused_dirty{false};
     RuntimeSceneState state(meshes, tri, debug_ids, &unused_gtc, &unused_dirty, subs, insts, xfs, &meshes_in_sub);
-    scene_manager_.add_static_scene_from_asset(_ctx(), scene, asset, &ray_trace_debug_context_, wants_debug_reflection_viz(),
-                                               state, transform, _tracer_type_for_mesh_operations(), _embree(), _radeon(),
-                                               true /* force_instanced */);
+    // The debug view needs the triangles, which only the asset has.
+    if (removed != removed_scene_meshes_.end() && !wants_debug_reflection_viz()) {
+        iplInstancedMeshAdd(removed->instanced_mesh, scene);
+        subs.push_back(removed->sub_scene);
+        insts.push_back(removed->instanced_mesh);
+        xfs.push_back(removed->transform);
+        meshes_in_sub.push_back(removed->static_mesh);
+        removed_scene_triangles_ -= removed->triangle_count;
+        removed_scene_meshes_.erase(removed);
+    } else {
+        scene_manager_.add_static_scene_from_asset(_ctx(), scene, asset, &ray_trace_debug_context_, wants_debug_reflection_viz(),
+                                                   state, transform, _tracer_type_for_mesh_operations(), _embree(), _radeon(),
+                                                   true /* force_instanced */);
+    }
     if (insts.empty() || subs.empty())
         return false;
 
@@ -322,8 +328,10 @@ void ResonanceServer::_apply_static_pack_change_assume_locked(uint64_t object_id
     if (change.asset.is_null()) {
         if (it == _runtime_static_packs.end())
             return;
-        _release_static_pack_assume_locked(it->second);
+        _remove_static_pack_assume_locked(it->second);
         _runtime_static_packs.erase(it);
+        if (_runtime_static_packs.empty())
+            discard_removed_scene_meshes_ = true;
         return;
     }
     // ENTER_TREE registers again after reload_static_scenes_from_tree; an unchanged pack keeps its meshes.
@@ -338,7 +346,7 @@ void ResonanceServer::_apply_static_pack_change_assume_locked(uint64_t object_id
         return;
     it = _runtime_static_packs.find(object_id);
     if (it != _runtime_static_packs.end()) {
-        _release_static_pack_assume_locked(it->second);
+        _remove_static_pack_assume_locked(it->second);
         _runtime_static_packs.erase(it);
     }
     _runtime_static_triangle_count += pack.tri_count;

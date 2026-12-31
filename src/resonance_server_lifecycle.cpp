@@ -832,6 +832,10 @@ void ResonanceServer::_worker_thread_func() {
                 _run_direct_pass(access, current_listener, run_direct, run_refl, run_path);
             if (request.any())
                 _post_reflections_pass(request);
+            if (retired_scene_.scene) {
+                pass_lock.simulation.unlock();
+                _release_retired_scene();
+            }
         }
     }
 }
@@ -994,7 +998,7 @@ void ResonanceServer::_shutdown_steam_audio() {
             iplSimulatorRelease(&simulator);
         simulator_created_with_pathing_ = false;
         _clear_static_packs_assume_locked();
-        apply_queued_scene_mesh_changes_assume_locked();
+        _clear_scene_meshes_assume_locked();
         if (scene)
             iplSceneRelease(&scene);
         // Geometry nodes that outlive the runtime never get to subtract their triangles.
