@@ -46,13 +46,32 @@ inline float pathing_coeff_smoothing_step(float block_seconds) {
     return 1.0f - std::exp(-block_seconds / kPathingCoeffSmoothingSeconds);
 }
 
-/// Share of its path a sound plays, 0 to 1. A sound starts at 1, so one that starts with a path has all of it.
+/// A path missing for up to this long keeps its share: one 0.1 s pathing pass can miss a probe.
+constexpr float kPathingGapSeconds = 0.15f;
+
+/// Share of its path a sound plays, 0 to 1. A sound that starts with a path has all of it; one that starts without a path
+/// has none, as nothing of it was heard yet.
 /// Steam Audio finds no path where the probes do not reach (height, holes, walls around them). No distance tells that
 /// beforehand, so a path that begins on a playing sound comes in over kPathingOnsetSeconds.
-inline float pathing_presence_step(float presence, bool has_path, float block_seconds) {
-    return has_path ? std::min(1.0f, presence + block_seconds / kPathingOnsetSeconds)
-                    : presence * (1.0f - pathing_coeff_smoothing_step(block_seconds));
-}
+struct PathingPresence {
+    float share = 1.0f;
+    float missing_seconds = 0.0f;
+    bool heard = false;
+
+    void step(bool has_path, float block_seconds) {
+        if (has_path) {
+            heard = true;
+            missing_seconds = 0.0f;
+            share = std::min(1.0f, share + block_seconds / kPathingOnsetSeconds);
+            return;
+        }
+        missing_seconds += block_seconds;
+        if (!heard)
+            share = 0.0f;
+        else if (missing_seconds > kPathingGapSeconds)
+            share *= 1.0f - pathing_coeff_smoothing_step(block_seconds);
+    }
+};
 
 struct PathingCoeffs {
     std::array<float, kPathingFetchedShCoeffs> sh{};
@@ -66,7 +85,7 @@ struct PathingCoeffs {
     }
 };
 
-/// Moves the played coefficients towards the fetched ones times presence. Paths are measured from probe to probe, so a
+/// Moves the played coefficients towards the fetched ones times presence (PathingPresence::share). Paths are measured from probe to probe, so a
 /// moving source changes in steps.
 inline void pathing_ease_coeffs(PathingCoeffs& played, const PathingCoeffs& fetched, float presence, float block_seconds) {
     const float step = pathing_coeff_smoothing_step(block_seconds);

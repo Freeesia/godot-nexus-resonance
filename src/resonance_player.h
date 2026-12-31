@@ -272,8 +272,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     float prev_conv_reflections_mix_level_ = 0.0f;
     float prev_parametric_reflections_mix_level_ = 0.0f; // Parametric and hybrid
     float prev_pathing_mix_level_ = 0.0f;
-    /// Fyvem-Change: pathing-edge-fade. See pathing_presence_step.
-    float pathing_presence_ = 1.0f;
+    resonance::PathingPresence pathing_presence_; // Fyvem-Change: pathing-edge-fade.
 
     int no_reverb_warn_count = 0;
 

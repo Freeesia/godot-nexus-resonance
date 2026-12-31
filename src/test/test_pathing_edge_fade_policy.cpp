@@ -10,17 +10,20 @@ constexpr float kBlock = 512.0f / 48000.0f;
 /// One playing sound, as ResonanceStreamPlayback drives it: a coefficient per block.
 struct Voice {
     PathingCoeffs played{};
-    float presence = 1.0f;
+    PathingPresence presence;
 
-    explicit Voice(float first) { played.sh[0] = first * presence; }
+    explicit Voice(float first) {
+        played.sh[0] = first;
+        presence.step(first != 0.0f, kBlock);
+    }
 
     void run(float fetched, float seconds, float eq = 1.0f) {
         PathingCoeffs live;
         live.sh[0] = fetched;
         live.eq = {eq, eq, eq};
         for (float t = 0.0f; t < seconds; t += kBlock) {
-            pathing_ease_coeffs(played, live, presence, kBlock);
-            presence = pathing_presence_step(presence, fetched != 0.0f, kBlock);
+            pathing_ease_coeffs(played, live, presence.share, kBlock);
+            presence.step(fetched != 0.0f, kBlock);
         }
     }
 };
@@ -62,6 +65,24 @@ TEST_CASE("a path that begins on a playing sound comes in over two seconds", "[p
     REQUIRE(voice.played.sh[0] == Approx(0.5f * 0.38f).epsilon(0.05));
     voice.run(0.5f, 2.0f);
     REQUIRE(voice.played.sh[0] == Approx(0.5f).epsilon(0.02));
+}
+
+TEST_CASE("a path that is late for the start of a sound comes in over two seconds", "[pathing][edge]") {
+    Voice voice(0.0f);
+    voice.run(0.0f, 0.05f);
+    voice.run(0.5f, 0.5f);
+    REQUIRE(voice.played.sh[0] < 0.5f * 0.25f);
+}
+
+TEST_CASE("a path that misses one pathing pass again and again does not sink", "[pathing][edge]") {
+    Voice voice(0.5f);
+    float lowest = 0.5f;
+    for (int i = 0; i < 20; ++i) {
+        voice.run(0.0f, 0.1f);
+        lowest = std::min(lowest, voice.played.sh[0]);
+        voice.run(0.5f, 0.3f);
+    }
+    REQUIRE(lowest > 0.5f * 0.5f);
 }
 
 TEST_CASE("a path lost for a moment does not fall silent or jump back", "[pathing][edge]") {

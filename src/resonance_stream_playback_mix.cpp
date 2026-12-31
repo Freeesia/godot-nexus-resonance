@@ -473,8 +473,7 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
             applied |= _apply_pathing_lane(srv, listener_cs, lane, gains[l], has_path, dbg_path);
         lane.gain = gains[l];
     }
-    pathing_presence_ = resonance::pathing_presence_step(pathing_presence_, has_path,
-                                                         static_cast<float>(frame_size_) / current_sample_rate);
+    pathing_presence_.step(has_path, static_cast<float>(frame_size_) / current_sample_rate);
     if (!applied)
         return 0.0f;
     prev_pathing_mix_level_ = _pathing_level();
@@ -500,11 +499,11 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
         has_path |= live.energy() > 0.0f;
         const float block_seconds = static_cast<float>(frame_size_) / current_sample_rate;
         if (lane.tail_have_params) {
-            resonance::pathing_ease_coeffs(lane.tail_coeffs, live, pathing_presence_, block_seconds);
+            resonance::pathing_ease_coeffs(lane.tail_coeffs, live, pathing_presence_.share, block_seconds);
         } else {
             lane.tail_coeffs = live;
             for (float& c : lane.tail_coeffs.sh)
-                c *= pathing_presence_;
+                c *= pathing_presence_.share;
         }
         std::copy(lane.tail_coeffs.eq.begin(), lane.tail_coeffs.eq.end(), path_params.eqCoeffs);
         lane.tail_have_params = true;
@@ -517,6 +516,7 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
             return false;
         }
         path_params = lane.tail_params;
+        has_path |= lane.tail_coeffs.energy() > 0.0f; // The last path still plays.
         path_params.order = resonance::pathing_apply_order(srv->get_ambisonic_order());
     }
 
