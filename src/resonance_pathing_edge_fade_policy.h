@@ -10,17 +10,19 @@
 
 namespace resonance {
 
-/// Where the baked paths of a probe batch end (Fyvem-Change: pathing-edge-fade). fade 0 = no fade.
+/// Where the baked paths of a probe batch end (Fyvem-Change: pathing-edge-fade). A fade of 0 = no fade.
 struct PathingEdgeFade {
     /// Longest baked path (m), measured from probe to probe as Steam Audio measures it.
     float path_range = 0.0f;
-    /// Length of the fade before the edge (m).
-    float fade = 0.0f;
+    /// Length of the fade before path_range (m).
+    float path_fade = 0.0f;
     /// Horizontal extent of the probes; a source or listener outside has no path.
     float min_x = 0.0f;
     float min_z = 0.0f;
     float max_x = 0.0f;
     float max_z = 0.0f;
+    /// Length of the fade before the edge of that extent (m).
+    float area_fade = 0.0f;
 };
 
 /// 1 up to fade metres before the edge, 0 at the edge and beyond.
@@ -30,7 +32,7 @@ inline float pathing_edge_gain(float distance_to_edge, float fade) {
 
 /// Gain for a source or a listener at x, z.
 inline float pathing_edge_gain_at(const PathingEdgeFade& edge, float x, float z) {
-    return pathing_edge_gain(std::min({x - edge.min_x, edge.max_x - x, z - edge.min_z, edge.max_z - z}), edge.fade);
+    return pathing_edge_gain(std::min({x - edge.min_x, edge.max_x - x, z - edge.min_z, edge.max_z - z}), edge.area_fade);
 }
 
 /// Time constant of the path coefficients. A step settles to 86 % in 0.5 s, like a 0.5 s moving average.

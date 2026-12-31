@@ -1216,10 +1216,10 @@ class ResonanceServer : public Object {
     /// Returns -1 on failure. Pair with remove_probe_batch().
     int32_t load_probe_batch(Ref<ResonanceProbeData> probe_data_res);
     void remove_probe_batch(int32_t handle);
-    /// Fades Linear and Curve pathing to 0 over the last fade metres before path_range (the baked limit) and before
-    /// the source or the listener reaches the edge of area (x and z). Call before a player uses the batch
+    /// Fades Linear and Curve pathing to 0 over the last path_fade metres before path_range (the baked limit), and over
+    /// the last area_fade metres before the source or the listener reaches the edge of area (x and z). Call before a player uses the batch
     /// (Fyvem-Change: pathing-edge-fade).
-    void set_probe_batch_pathing_fade(int32_t handle, float path_range, float fade, Rect2 area);
+    void set_probe_batch_pathing_fade(int32_t handle, float path_range, float path_fade, Rect2 area, float area_fade);
     void clear_probe_batches();
     /// Removes batches that no longer match reflection_type or pathing_enabled. Returns how many were removed.
     int revalidate_probe_batches_with_config();

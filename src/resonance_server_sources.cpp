@@ -373,7 +373,7 @@ static float IPLCALL pathing_attenuation_callback(IPLfloat32 distance, void* use
         const resonance::PathingEdgeFade& edge = ctx->pathing_edge;
         gain = ctx->pathing_source_gain *
                resonance::pathing_edge_gain_at(edge, ctx->pathing_listener->x, ctx->pathing_listener->z) *
-               resonance::pathing_edge_gain(edge.path_range - distance, edge.fade);
+               resonance::pathing_edge_gain(edge.path_range - distance, edge.path_fade);
         ctx->pathing_found = true;
     }
     return distance_attenuation_callback(distance, userData) * gain;

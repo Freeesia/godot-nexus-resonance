@@ -35,7 +35,7 @@ TEST_CASE("pathing fades to zero at the baked range", "[pathing][edge]") {
 }
 
 TEST_CASE("pathing fades to zero at the edge of the probes", "[pathing][edge]") {
-    const PathingEdgeFade edge{100.0f, 30.0f, -160.0f, -160.0f, 416.0f, 416.0f};
+    const PathingEdgeFade edge{200.0f, 100.0f, -160.0f, -160.0f, 416.0f, 416.0f, 30.0f};
     REQUIRE(pathing_edge_gain_at(edge, 100.0f, 100.0f) == Approx(1.0f));
     REQUIRE(pathing_edge_gain_at(edge, -145.0f, 100.0f) == Approx(0.5f));
     REQUIRE(pathing_edge_gain_at(edge, 100.0f, 401.0f) == Approx(0.5f));
