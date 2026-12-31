@@ -95,7 +95,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
     // to soft-stop leaves the list empty, so the engine is asked again then.
     const bool replayed = play_serial_ != batch_play_serial_;
     if (replayed)
-        batch_internal_stopped_ = false;
+        batch_internal_stopped_ = batch_plays_without_source_ = false;
     if (replayed || batch_voices_.empty() || !batch_playing_known_) {
         batch_playing_ = AudioStreamPlayer3D::is_playing();
         batch_playing_known_ = true;
@@ -156,6 +156,9 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             _batch_send_source_update(srv);
             _batch_sync_pathing(srv, p_delta);
             _batch_sync_playback(srv, p_delta);
+            // A source that came late has no result yet.
+            if (batch_plays_without_source_)
+                _batch_play_without_source(srv);
         } else if (srv->is_initialized()) {
             _batch_play_without_source(srv);
         }
@@ -166,6 +169,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
 // Fyvem-Change: pathing-blend. At max_simulation_sources a voice gets no source, and without parameters it stays silent.
 // Parameters without a source make it play its input as it is; the node volume carries the distance attenuation.
 void ResonancePlayer::_batch_play_without_source(ResonanceServer* srv) {
+    batch_plays_without_source_ = true;
     _ensure_config_valid();
     Vector3 listener_pos;
     IPLCoordinateSpace3 listener_orient;
@@ -396,6 +400,7 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
         }
         pb->update_parameters(voice);
     }
+    batch_plays_without_source_ = false;
     last_pushed_playback_params_ = new_params;
     last_pushed_playback_params_valid_ = true;
 
