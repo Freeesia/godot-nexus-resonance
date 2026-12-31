@@ -731,6 +731,9 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing). A blend holds the voices between
     /// the two (Fyvem-Change: pathing-blend).
     PathingSources batch_pathing_{};
+    /// source_handle and the pathing-only source take turns, so a player never holds a third (Fyvem-Change: pathing-blend).
+    bool _is_own_source(int32_t p_handle) const { return p_handle < 0 || p_handle == source_handle; }
+    bool _own_source_carries_pathing() const { return _is_own_source(batch_pathing_.handle) || batch_pathing_.incoming == source_handle; }
     int32_t batch_pathing_batch_ = -1;
     int32_t batch_pathing_incoming_batch_ = -1;
     bool batch_pathing_incoming_ready_ = false;

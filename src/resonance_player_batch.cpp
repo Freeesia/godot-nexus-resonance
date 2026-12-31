@@ -560,10 +560,11 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
     const int32_t beside = blend.beside(batch_pathing_batch_);
     if (p.incoming < 0 && beside != batch_pathing_batch_) {
         if (!srv->is_pathing_enabled()) {
-            if (p.handle < 0)
+            if (_is_own_source(p.handle))
                 batch_pathing_batch_ = batch_pathing_probe_batch_;
         } else {
-            p.incoming = srv->create_source_handle(batch_pose_.origin, 0.0f, String(), 1);
+            const bool own = !_is_own_source(p.handle);
+            p.incoming = own ? source_handle : srv->create_source_handle(batch_pose_.origin, 0.0f, String(), 1);
             if (p.incoming >= 0) {
                 batch_pathing_incoming_batch_ = beside;
                 batch_pathing_incoming_ready_ = false;
@@ -571,7 +572,7 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
                 p.weight = 0.0f;
                 // The pathing uses the distance model of source_handle (_setup_attenuation).
                 const AttenuationSetupCache& a = attenuation_setup_cache_;
-                if (a.valid) {
+                if (a.valid && !own) {
                     PackedFloat32Array curve;
                     curve.resize(a.num_curve_samples);
                     for (int i = 0; i < a.num_curve_samples; i++)
@@ -581,14 +582,16 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
             }
         }
     }
-    if (p.handle >= 0)
+    if (!_is_own_source(p.handle))
         _batch_send_pathing_update(srv, p.handle, batch_pathing_batch_);
     if (p.incoming >= 0) {
-        _batch_send_pathing_update(srv, p.incoming, batch_pathing_incoming_batch_);
+        if (!_is_own_source(p.incoming))
+            _batch_send_pathing_update(srv, p.incoming, batch_pathing_incoming_batch_);
         FetchedPathingParams fetched{};
-        const float target = blend.incoming_weight(batch_pathing_batch_, batch_pathing_incoming_batch_);
+        const float target = blend.incoming_weight(batch_pathing_batch_, batch_pathing_incoming_batch_, p.weight);
         if (p.weight == 0.0f && target == 0.0f) {
-            srv->destroy_source_handle(p.incoming);
+            if (!_is_own_source(p.incoming))
+                srv->destroy_source_handle(p.incoming);
             p.incoming = -1;
         } else if (!batch_pathing_incoming_ready_) {
             batch_pathing_incoming_ready_ = srv->fetch_pathing_params(p.incoming, fetched);
@@ -596,7 +599,7 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
             p.weight = resonance::pathing_blend_step(p.weight, target, static_cast<float>(p_delta / kPathingFadeSec));
         } else if (p.weight == 1.0f) {
             // The voices had the full weight on the incoming source for a tick.
-            if (p.handle >= 0)
+            if (!_is_own_source(p.handle))
                 srv->destroy_source_handle(p.handle);
             p.handle = p.incoming;
             batch_pathing_sent_[0] = batch_pathing_sent_[1];
@@ -615,7 +618,7 @@ void ResonancePlayer::_batch_release_pathing(ResonanceServer* srv) {
         return;
     if (batch_pathing_epoch_ == srv->get_source_lifecycle_epoch()) {
         for (const int32_t h : {batch_pathing_.handle, batch_pathing_.incoming}) {
-            if (h >= 0)
+            if (!_is_own_source(h))
                 srv->destroy_source_handle(h);
         }
     }

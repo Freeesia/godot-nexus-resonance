@@ -1141,7 +1141,7 @@ void ResonancePlayer::_destroy_owned_sources_for_shutdown() {
         doomed.push_back(idle);
     }
     for (const int32_t h : {batch_pathing_.handle, batch_pathing_.incoming}) {
-        if (h >= 0)
+        if (!_is_own_source(h))
             doomed.push_back({h, batch_pathing_epoch_});
     }
     batch_pathing_ = PathingSources{};
