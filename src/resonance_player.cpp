@@ -95,7 +95,7 @@ ResonanceStreamPlayback::ResonanceStreamPlayback() {
 }
 
 ResonanceStreamPlayback::~ResonanceStreamPlayback() {
-    convolution_blocked_.store(true, std::memory_order_release);
+    convolution_blocked_.store(true, std::memory_order_seq_cst);
     const int32_t handle = voice_source_handle_.exchange(-1, std::memory_order_acq_rel);
     const uint32_t epoch = voice_source_epoch_.exchange(0, std::memory_order_acq_rel);
     const auto owner_lease = owner_link_.lease();
@@ -104,7 +104,7 @@ ResonanceStreamPlayback::~ResonanceStreamPlayback() {
         owner->internal_unregister_playback(this);
     // The applying thread must not wait on itself. Main waits until that Apply returns.
     if (tls_convolution_apply_depth == 0) {
-        while (convolution_apply_depth_.load(std::memory_order_acquire) > 0)
+        while (convolution_apply_depth_.load(std::memory_order_seq_cst) > 0)
             std::this_thread::yield();
     }
     _cleanup_steam_audio();
@@ -115,8 +115,9 @@ ResonanceStreamPlayback::~ResonanceStreamPlayback() {
 bool ResonanceStreamPlayback::convolution_try_enter() {
     if (convolution_blocked_.load(std::memory_order_acquire))
         return false;
-    convolution_apply_depth_.fetch_add(1, std::memory_order_acq_rel);
-    if (convolution_blocked_.load(std::memory_order_acquire)) {
+    // Pairs with the writer, which sets the flag and then reads the depth: with acquire and release both could miss the other.
+    convolution_apply_depth_.fetch_add(1, std::memory_order_seq_cst);
+    if (convolution_blocked_.load(std::memory_order_seq_cst)) {
         convolution_apply_depth_.fetch_sub(1, std::memory_order_acq_rel);
         return false;
     }
@@ -131,7 +132,7 @@ void ResonanceStreamPlayback::convolution_leave() {
 }
 
 void ResonanceStreamPlayback::block_convolution_for_source_release() {
-    convolution_blocked_.store(true, std::memory_order_release);
+    convolution_blocked_.store(true, std::memory_order_seq_cst);
 }
 
 void ResonanceStreamPlayback::ipl_context_reinit_cleanup(void* userdata) {
