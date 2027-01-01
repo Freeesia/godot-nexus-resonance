@@ -744,6 +744,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int32_t batch_pathing_batch_ = -1;
     int32_t batch_pathing_incoming_batch_ = -1;
     bool batch_pathing_incoming_ready_ = false;
+    uint32_t batch_checked_epoch_ = 0;
     uint32_t batch_pathing_epoch_ = 0;
     /// Last update sent to the pathing-only sources (0 = handle, 1 = incoming).
     struct SentUpdate {
@@ -759,7 +760,9 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// for it (reflection_decoder_should_wait_for_first_params), and one that already plays must not pause.
     bool batch_reflections_audible_ = false;
     static constexpr double kPathingFadeSec = 0.5;
-    float batch_direct_gain_ = 0.0f;
+    /// The caller's volume for internal_get_batch_direct_gain, apart from cached_effective_volume_linear_, which carries the
+    /// distance attenuation while the voices play without a source. 0 while not playing or before the source exists.
+    float batch_gain_volume_ = 0.0f;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
     /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.
     struct BatchSlot {
@@ -771,17 +774,16 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     Transform3D _source_transform() const;
     Vector3 _source_position() const;
     bool _batch_finish_or_drain(ResonanceServer* srv, double p_delta);
-    void _batch_send_source_update(ResonanceServer* srv);
+    void _batch_send_source_update(ResonanceServer* srv, const ResonanceServer::SourceUpdateParams& p_params);
     /// Until the parameters of a source reach the voices.
     bool batch_plays_without_source_ = false;
     void _batch_play_without_source(ResonanceServer* srv);
-    void _batch_sync_pathing(ResonanceServer* srv, double p_delta);
-    void _batch_send_pathing_update(ResonanceServer* srv, int32_t p_handle, int32_t p_batch);
+    void _batch_sync_pathing(ResonanceServer* srv, const ResonanceServer::SourceUpdateParams& p_params, double p_delta);
+    void _batch_send_pathing_update(ResonanceServer* srv, ResonanceServer::SourceUpdateParams p_params, int32_t p_handle, int32_t p_batch);
     void _batch_release_pathing(ResonanceServer* srv);
     void _batch_publish_pathing();
     void _batch_sync_playback(ResonanceServer* srv, double p_delta);
     void _batch_apply_playback_params(ResonanceServer* srv, ResonanceDebugData* opt_debug_out, double delta_seconds);
-    float _batch_direct_gain(ResonanceServer* srv);
 
     void _update_stream_setup();
     /// With player_config, turns off the AudioStreamPlayer3D attenuation and max_distance so Steam Audio owns distance.
@@ -800,11 +802,11 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void ensure_shared_reflection_on_main(ResonanceServer* srv);
     void cleanup_shared_reflection();
     void _release_shared_reflection_effect();
-    void _batch_sync_reflection(ResonanceServer* srv);
+    void _batch_sync_reflection(ResonanceServer* srv, const ResonanceServer::SourceUpdateParams& p_params);
     bool _batch_wants_reflections() const;
     void _batch_release_reflection(ResonanceServer* srv);
     bool _batch_late_reverb_send(const ResonanceServer* srv) const;
-    void _batch_send_reflection_update(ResonanceServer* srv);
+    void _batch_send_reflection_update(ResonanceServer* srv, ResonanceServer::SourceUpdateParams p_params);
     bool _batch_voice_has_processed() const;
     void _batch_copy_attenuation(ResonanceServer* srv, int32_t p_handle);
     void _batch_send_update(ResonanceServer* srv, int32_t p_handle, const ResonanceServer::SourceUpdateParams& p_params,
@@ -1042,7 +1044,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void set_roof_path(const Vector3& p_gains, float p_length);
     /// Linear direct gain at the listener (volume, distance attenuation, occlusion and mid-band transmission) of the last
     /// batch tick; 0 while not playing or before the source exists.
-    float internal_get_batch_direct_gain() const { return batch_direct_gain_; }
+    float internal_get_batch_direct_gain(ResonanceServer* srv);
     /// Hides AudioStreamPlayer3D::is_playing so a batch tick asks the engine once.
     bool is_playing() const { return batch_tick_active_ ? batch_playing_ : AudioStreamPlayer3D::is_playing(); }
     void internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta);
