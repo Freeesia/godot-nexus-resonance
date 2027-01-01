@@ -33,7 +33,7 @@ bool same_source_update(const ResonanceServer::SourceUpdateParams& a, const Reso
            a.occlusion_type_override == b.occlusion_type_override && a.simulation_occlusion_enabled == b.simulation_occlusion_enabled &&
            a.simulation_transmission_enabled == b.simulation_transmission_enabled && a.direct_mix_level == b.direct_mix_level &&
            a.reflections_mix_level == b.reflections_mix_level && a.pathing_mix_level == b.pathing_mix_level &&
-           a.simulation_active == b.simulation_active;
+           a.simulation_active == b.simulation_active && a.play_serial == b.play_serial;
 }
 
 } // namespace
@@ -145,6 +145,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             _ensure_config_valid();
             if (batch_source_reflections_ >= 0)
                 config_cache_.reflections_enabled = batch_source_reflections_;
+            _batch_ease_transmission(srv, p_delta);
             batch_direct_gain_ = _batch_direct_gain(srv);
             if (source_handle != batch_source_handle_ || batch_voices_ != batch_bound_voices_) {
                 _ensure_voice_sources(srv);
@@ -273,6 +274,7 @@ float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
         tx_mid = 1.0f;
     float tx_low = 0.0f;
     float tx_high = 0.0f;
+    _apply_eased_transmission(tx_low, tx_mid, tx_high);
     _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high);
     return cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation * (occ + (1.0f - occ) * tx_mid);
 }
@@ -344,6 +346,7 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
+    _apply_eased_transmission(tx_low, tx_mid, tx_high);
     _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high);
 
     IPLReflectionEffectParams ignored_params{};
@@ -535,6 +538,20 @@ void ResonancePlayer::set_roof_path(const Vector3& p_gains, float p_length) {
     batch_roof_target_ = { { p_gains.x, p_gains.y, p_gains.z }, p_length };
     if (batch_roof_path_.length < 0.0f || !AudioStreamPlayer3D::is_playing())
         batch_roof_path_ = batch_roof_target_;
+}
+
+void ResonancePlayer::_batch_ease_transmission(ResonanceServer* srv, double p_delta) {
+    const OcclusionData occ_data = srv->get_source_occlusion_data(source_handle);
+    batch_transmission_ = batch_transmission_ease_.step(
+        { occ_data.transmission[0], occ_data.transmission[1], occ_data.transmission[2] }, occ_data.occlusion, occ_data.place, p_delta);
+}
+
+void ResonancePlayer::_apply_eased_transmission(float& r_low, float& r_mid, float& r_high) const {
+    if (!batch_driven_ || config_cache_.transmission_input != 0 || !config_cache_.simulation_transmission_enabled)
+        return;
+    r_low = batch_transmission_[0];
+    r_mid = batch_transmission_[1];
+    r_high = batch_transmission_[2];
 }
 
 // What the voices play now: the fades of the pathing run on the audio thread. A voice without a block yet starts with the

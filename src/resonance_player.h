@@ -49,6 +49,7 @@
 #include "resonance_processor_reflection.h"
 #include "resonance_ring_buffer.h"
 #include "resonance_roof_path_policy.h"
+#include "resonance_transmission_ease_policy.h"
 #include "resonance_server.h"
 #include "resonance_spawn_timing.h"
 #include "resonance_voice_virtualization_policy.h"
@@ -720,6 +721,11 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int8_t batch_source_reflections_ = -1;
     /// set_pathing_probe_batch (Fyvem-Change: pathing-batch-select). -1 = the batch of pathing_probe_volume.
     int32_t batch_pathing_probe_batch_ = -1;
+    /// Transmission of a batch-driven player this tick (Fyvem-Change: transmission-ease).
+    resonance::TransmissionEase batch_transmission_ease_;
+    std::array<float, 3> batch_transmission_{ 1.0f, 1.0f, 1.0f };
+    void _batch_ease_transmission(ResonanceServer* srv, double p_delta);
+    void _apply_eased_transmission(float& r_low, float& r_mid, float& r_high) const;
     /// set_roof_path (Fyvem-Change: roof-path). batch_roof_path_ eases to the target while the source plays.
     resonance::RoofPath batch_roof_target_;
     resonance::RoofPath batch_roof_path_;

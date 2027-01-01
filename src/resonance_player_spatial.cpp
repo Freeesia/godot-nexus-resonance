@@ -365,6 +365,8 @@ ResonanceServer::SourceUpdateParams ResonancePlayer::_build_source_update_params
     params.baked_endpoint_radius = resonance::kBakedEndpointRadius;
     params.pathing_probe_batch_handle = pathing_batch;
     params.simulation_active = _source_simulation_wanted();
+    if (batch_driven_)
+        params.play_serial = play_serial_;
     params.reflections_enabled_override = c.reflections_enabled;
     // Fyvem-Change: pathing-batch-select. A pathing-only source carries the pathing.
     params.pathing_enabled_override = (batch_driven_ && !_own_source_carries_pathing()) ? 0 : c.pathing_enabled_override;
@@ -719,6 +721,7 @@ void ResonancePlayer::_apply_playback_params_from_simulation(ResonanceServer* sr
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
+    _apply_eased_transmission(tx_low, tx_mid, tx_high); // Fyvem-Change: transmission-ease.
     _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high); // Fyvem-Change: roof-path.
 
     // Peek first to avoid fetch cost; fetch only when worker cache has no reverb hint yet.
@@ -816,7 +819,8 @@ void ResonancePlayer::_apply_playback_coeff_refresh_from_simulation(ResonanceSer
 
     PlaybackParameters patched = last_pushed_playback_params_;
     patched.occlusion = occ_val;
-    // Fyvem-Change: roof-path.
+    // Fyvem-Change: transmission-ease, roof-path.
+    _apply_eased_transmission(tx_low, tx_mid, tx_high);
     _apply_roof_path(srv, patched.attenuation, occ_data, tx_low, tx_mid, tx_high);
     patched.transmission[0] = tx_low;
     patched.transmission[1] = tx_mid;
@@ -882,5 +886,8 @@ void ResonancePlayer::_deferred_push_playback_parameters() {
     _ensure_voice_sources(srv);
     if (!srv->is_simulating() || source_handle < 0)
         return;
+    // Fyvem-Change: transmission-ease. The last batch tick can be older than the first direct result.
+    if (batch_driven_)
+        _batch_ease_transmission(srv, 0.0);
     _push_playback_parameters_from_simulation(srv, nullptr, 0.0);
 }
