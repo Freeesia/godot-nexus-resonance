@@ -1042,14 +1042,16 @@ bool ResonanceServer::is_source_spatial_output_ready(int32_t handle) const {
 }
 
 // [Fyvem] first-pathing-gate: an occluded source is heard mostly through its paths, so its onset waits for the first one.
+// A result of the initial params does not count: it can arrive before the first update of the owner.
 // The wait is bounded because a pathing pass can be skipped or fail.
 bool ResonanceServer::_first_pathing_wanted(int32_t handle) const {
-    if (!source_table_.is_first_pathing_pending(handle))
+    const bool owner_result_pending = source_table_.is_owner_result_pending(handle);
+    if (!owner_result_pending && !source_table_.is_first_pathing_pending(handle))
         return false;
     const uint64_t created = source_created_msec_[static_cast<size_t>(handle)].load(std::memory_order_acquire);
     if (Time::get_singleton()->get_ticks_msec() - created >= kFirstPathingWaitMsec)
         return false;
-    return const_cast<ResonanceServer*>(this)->get_source_occlusion_data(handle).occlusion < 1.0f;
+    return owner_result_pending || const_cast<ResonanceServer*>(this)->get_source_occlusion_data(handle).occlusion < 1.0f;
 }
 
 void ResonanceServer::arm_spatial_audio_output_gate() {

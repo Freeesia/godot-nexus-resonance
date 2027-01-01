@@ -216,6 +216,7 @@ bool ResonanceServer::try_update_source(int32_t handle, const SourceUpdateParams
     if (!src)
         return false;
     _update_source_internal(access, src, handle, params);
+    source_table_.owner_update_applied(handle);
     iplSourceRelease(&src);
     if (schedule_direct && handle >= 0 && handle < kMaxCacheHandles &&
         source_table_.takes_part_in(resonance::SourcePass::kDirect, handle)) {
@@ -235,6 +236,8 @@ int ResonanceServer::_apply_source_update_batch(resonance::SimulationAccess acce
     for (const SourceTable::QueuedUpdate& update : batch) {
         if (source_table_.replace_pending_add_initial(update.handle, update.params))
             continue;
+        if (!access.direct_only())
+            source_table_.owner_update_applied(update.handle);
         IPLSource src = source_manager.get_source(update.handle);
         if (!src)
             continue;
