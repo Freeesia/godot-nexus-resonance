@@ -742,7 +742,7 @@ class ResonanceServer : public Object {
     /// Applies queued source adds and removes with one iplSimulatorCommit if anything changed.
     bool _drain_pending_source_lifecycle_assume_locked(resonance::SimulationAccess access, uint64_t* commit_us_out = nullptr);
     /// With direct-only access, reflection and pathing inputs are re-queued for the next full pass.
-    bool _flush_pending_source_updates_assume_locked(resonance::SimulationAccess access);
+    void _flush_pending_source_updates_assume_locked(resonance::SimulationAccess access);
     /// No-op during cold-start settle; finish_cold_start_settle() sends the single wake.
     void _wake_phonon_worker_for_lifecycle();
     /// Arms the next RunDirect after try_update_source set inputs on the main thread.
@@ -795,7 +795,6 @@ class ResonanceServer : public Object {
     bool _any_source_has_pathing_outputs(const std::vector<int32_t>& handles) const;
     bool _any_source_has_direct_outputs(const std::vector<int32_t>& handles) const;
     bool _has_pending_source_lifecycle();
-    bool _has_pending_source_updates();
     bool _has_pending_dynamic_instanced_transforms();
     bool _phonon_worker_tick_has_work(bool run_direct_scheduled, bool run_reflection_heavy, bool run_pathing_heavy,
                                       const std::vector<int32_t>& handles);
@@ -843,8 +842,7 @@ class ResonanceServer : public Object {
     void _apply_pending_probe_batch_changes_assume_locked(resonance::SimulationAccess access);
     /// Requires simulation_mutex.
     void _invalidate_pathing_cache_for_active_sources_assume_locked();
-    /// Returns how many updates ran SetInputs; unchanged updates do not count.
-    int _apply_source_update_batch(resonance::SimulationAccess access, const std::vector<SourceTable::QueuedUpdate>& batch);
+    void _apply_source_update_batch(resonance::SimulationAccess access, const std::vector<SourceTable::QueuedUpdate>& batch);
     /// Counts an input change only when the inputs differ.
     void _set_source_inputs_assume_locked(resonance::SimulationAccess access, IPLSource src, int32_t handle, IPLSimulationFlags selector,
                                           IPLSimulationInputs* inputs);

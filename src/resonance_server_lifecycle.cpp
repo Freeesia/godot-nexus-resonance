@@ -736,7 +736,7 @@ void ResonanceServer::tick(float delta) {
         inline_inputs_pending = false;
     }
     const bool run_direct_this_wake = _tick_schedule_simulation(delta, tick_source_handles);
-    const bool lifecycle_pending = _has_pending_source_lifecycle() || _has_pending_source_updates();
+    const bool lifecycle_pending = _has_pending_source_lifecycle();
     const bool run_direct_for_sim =
         resonance::phonon_worker_run_direct_for_tick(run_direct_this_wake, lifecycle_pending, inline_inputs_pending);
     const bool run_refl_pending = reflection_sim_heavy_requested.load(std::memory_order_acquire);
@@ -744,7 +744,6 @@ void ResonanceServer::tick(float delta) {
     if (!_phonon_worker_tick_has_work(run_direct_for_sim, run_refl_pending, run_path_pending, tick_source_handles)) {
         resonance::PhononWorkerTickInputs idle_in{};
         idle_in.pending_lifecycle = _has_pending_source_lifecycle();
-        idle_in.pending_source_updates = _has_pending_source_updates();
         idle_in.scene_dirty = scene_dirty.load(std::memory_order_acquire);
         idle_in.pending_dynamic_transforms = _has_pending_dynamic_instanced_transforms();
         idle_in.pending_static_packs = _has_pending_static_pack_changes();
