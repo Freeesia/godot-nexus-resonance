@@ -367,7 +367,7 @@ ResonanceServer::SourceUpdateParams ResonancePlayer::_build_source_update_params
     params.simulation_active = _source_simulation_wanted();
     params.reflections_enabled_override = c.reflections_enabled;
     // Fyvem-Change: pathing-batch-select. A pathing-only source carries the pathing.
-    params.pathing_enabled_override = (batch_driven_ && batch_pathing_.handle >= 0) ? 0 : c.pathing_enabled_override;
+    params.pathing_enabled_override = (batch_driven_ && !_own_source_carries_pathing()) ? 0 : c.pathing_enabled_override;
     params.occlusion_type_override = c.occlusion_type_override;
     params.simulation_occlusion_enabled = c.simulation_occlusion_enabled;
     params.simulation_transmission_enabled = c.simulation_transmission_enabled;
@@ -645,8 +645,9 @@ void ResonancePlayer::_prepare_source_for_simulation(ResonanceServer* srv) {
 }
 
 int32_t ResonancePlayer::_resolve_pathing_probe_batch() {
-    if (batch_driven_ && batch_pathing_batch_ >= 0)
-        return batch_pathing_batch_;
+    const int32_t batch = _is_own_source(batch_pathing_.handle) ? batch_pathing_batch_ : batch_pathing_incoming_batch_;
+    if (batch_driven_ && batch >= 0)
+        return batch;
     return _node_pathing_probe_batch();
 }
 
@@ -718,6 +719,7 @@ void ResonancePlayer::_apply_playback_params_from_simulation(ResonanceServer* sr
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
+    _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high); // Fyvem-Change: roof-path.
 
     // Peek first to avoid fetch cost; fetch only when worker cache has no reverb hint yet.
     IPLReflectionEffectParams ignored_params{};
@@ -814,6 +816,8 @@ void ResonancePlayer::_apply_playback_coeff_refresh_from_simulation(ResonanceSer
 
     PlaybackParameters patched = last_pushed_playback_params_;
     patched.occlusion = occ_val;
+    // Fyvem-Change: roof-path.
+    _apply_roof_path(srv, patched.attenuation, occ_data, tx_low, tx_mid, tx_high);
     patched.transmission[0] = tx_low;
     patched.transmission[1] = tx_mid;
     patched.transmission[2] = tx_high;

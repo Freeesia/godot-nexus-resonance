@@ -442,6 +442,7 @@ void ResonanceServer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("consume_pending_reinit_frame_size"), &ResonanceServer::consume_pending_reinit_frame_size);
     ClassDB::bind_method(D_METHOD("update_listener", "pos", "dir", "up"), &ResonanceServer::update_listener);
     ClassDB::bind_method(D_METHOD("set_batch_players", "players"), &ResonanceServer::set_batch_players);
+    ClassDB::bind_method(D_METHOD("set_batch_pathing_blend", "next_handle", "weight"), &ResonanceServer::set_batch_pathing_blend);
     ClassDB::bind_method(D_METHOD("update_batch", "listener", "sources", "delta"), &ResonanceServer::update_batch);
     ClassDB::bind_method(D_METHOD("update_batch_bands", "direct_db"), &ResonanceServer::update_batch_bands);
     ClassDB::bind_method(D_METHOD("get_batch_direct_gains"), &ResonanceServer::get_batch_direct_gains);
@@ -511,6 +512,8 @@ void ResonanceServer::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_bake_progress"), &ResonanceServer::get_bake_progress);
     ClassDB::bind_method(D_METHOD("load_probe_batch", "dat"), &ResonanceServer::load_probe_batch);
     ClassDB::bind_method(D_METHOD("remove_probe_batch", "handle"), &ResonanceServer::remove_probe_batch);
+    ClassDB::bind_method(D_METHOD("set_probe_batch_pathing_fade", "handle", "path_range", "path_fade", "area", "area_fade"),
+                         &ResonanceServer::set_probe_batch_pathing_fade);
     ClassDB::bind_method(D_METHOD("clear_probe_batches"), &ResonanceServer::clear_probe_batches);
     ClassDB::bind_method(D_METHOD("revalidate_probe_batches_with_config"), &ResonanceServer::revalidate_probe_batches_with_config);
     ClassDB::bind_method(D_METHOD("editor_probe_data_get_num_probes", "dat"), &ResonanceServer::editor_probe_data_get_num_probes);

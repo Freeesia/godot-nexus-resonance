@@ -556,6 +556,8 @@ void ResonanceServer::_worker_sync_fetch_caches(resonance::SimulationAccess acce
                 pm.eqCoeffs[1] = pout.pathing.eqCoeffs[1];
                 pm.eqCoeffs[2] = pout.pathing.eqCoeffs[2];
                 if (_pathing_copy_sh_coeffs(pm.shCoeffs, pout.pathing.shCoeffs, sh_count)) {
+                    if (!_pathing_outputs_are_new(handle)) // Fyvem-Change: pathing-edge-fade.
+                        pm.shCoeffs.fill(0.0f);
                     pm.order = order;
                     pm.epoch = pathing_param_cache_epoch_[path_back];
                     pathing_param_cache_[static_cast<size_t>(path_back)][static_cast<size_t>(handle)] = std::move(pm);

@@ -216,6 +216,9 @@ void ResonanceStreamPlayback::_reset_voice_dsp_state() {
     prev_conv_reflections_mix_level_ = 0.0f;
     prev_parametric_reflections_mix_level_ = 0.0f;
     prev_pathing_mix_level_ = 0.0f;
+    pathing_presence_ = {};
+    for (std::atomic<float>& gain : pathing_played_gains_)
+        gain.store(-1.0f, std::memory_order_relaxed);
     // Shared reflection stays armed. Resetting it would cut the previous voice's tail.
     for (PathingLane& lane : pathing_lanes_)
         lane.reset(-1);
@@ -1138,7 +1141,7 @@ void ResonancePlayer::_destroy_owned_sources_for_shutdown() {
         doomed.push_back(idle);
     }
     for (const int32_t h : {batch_pathing_.handle, batch_pathing_.incoming}) {
-        if (h >= 0)
+        if (!_is_own_source(h))
             doomed.push_back({h, batch_pathing_epoch_});
     }
     batch_pathing_ = PathingSources{};

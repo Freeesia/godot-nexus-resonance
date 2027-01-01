@@ -82,6 +82,7 @@ Vector3 ResonancePlayer::_source_position() const {
 void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta) {
     batch_pose_ = p_pose;
     batch_direct_gain_ = 0.0f;
+    batch_roof_path_.ease_to(batch_roof_target_, p_delta);
     cached_effective_volume_linear_.store(std::max(p_volume_linear, 0.0f), std::memory_order_relaxed);
     if (!player_config.is_valid()) {
         playing_for_audio_.store(AudioStreamPlayer3D::is_playing(), std::memory_order_release);
@@ -94,7 +95,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
     // to soft-stop leaves the list empty, so the engine is asked again then.
     const bool replayed = play_serial_ != batch_play_serial_;
     if (replayed)
-        batch_internal_stopped_ = false;
+        batch_internal_stopped_ = batch_plays_without_source_ = false;
     if (replayed || batch_voices_.empty() || !batch_playing_known_) {
         batch_playing_ = AudioStreamPlayer3D::is_playing();
         batch_playing_known_ = true;
@@ -155,9 +156,34 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             _batch_send_source_update(srv);
             _batch_sync_pathing(srv, p_delta);
             _batch_sync_playback(srv, p_delta);
+            // A source that came late has no result yet.
+            if (batch_plays_without_source_)
+                _batch_play_without_source(srv);
+        } else if (srv->is_initialized()) {
+            _batch_play_without_source(srv);
         }
     }
     batch_tick_active_ = false;
+}
+
+// Fyvem-Change: pathing-blend. At max_simulation_sources a voice gets no source, and without parameters it stays silent.
+// Parameters without a source make it play its input as it is; the node volume carries the distance attenuation.
+void ResonancePlayer::_batch_play_without_source(ResonanceServer* srv) {
+    batch_plays_without_source_ = true;
+    _ensure_config_valid();
+    Vector3 listener_pos;
+    IPLCoordinateSpace3 listener_orient;
+    _compute_listener_data(srv, listener_pos, listener_orient);
+    float attenuation;
+    _compute_attenuation(batch_pose_.origin.distance_to(listener_pos), srv->get_source_occlusion_data(-1), attenuation);
+    const float volume = cached_effective_volume_linear_.load(std::memory_order_relaxed);
+    cached_effective_volume_linear_.store(volume * attenuation, std::memory_order_relaxed);
+    PlaybackParameters params;
+    params.enable_reverb = false;
+    for (ResonanceStreamPlayback* pb : batch_voices_) {
+        if (pb)
+            pb->update_parameters(params);
+    }
 }
 
 // The finished and tail-drain handling of _process. Returns true when it stopped the node.
@@ -236,7 +262,8 @@ float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
     _compute_listener_data(srv, listener_pos, listener_orient);
     const OcclusionData occ_data = srv->get_source_occlusion_data(source_handle);
     float attenuation;
-    _compute_attenuation(batch_pose_.origin.distance_to(listener_pos), occ_data, attenuation);
+    const float dist = batch_pose_.origin.distance_to(listener_pos);
+    _compute_attenuation(dist, occ_data, attenuation);
     const ConfigCache& c = config_cache_;
     float occ = (c.occlusion_input == 1) ? CLAMP(c.occlusion_value, 0.0f, 1.0f) : occ_data.occlusion;
     if (c.occlusion_input == 0 && !c.simulation_occlusion_enabled)
@@ -244,6 +271,9 @@ float ResonancePlayer::_batch_direct_gain(ResonanceServer* srv) {
     float tx_mid = (c.transmission_input == 1) ? CLAMP(c.transmission_mid, 0.0f, 1.0f) : occ_data.transmission[1];
     if (c.transmission_input == 0 && !c.simulation_transmission_enabled)
         tx_mid = 1.0f;
+    float tx_low = 0.0f;
+    float tx_high = 0.0f;
+    _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high);
     return cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation * (occ + (1.0f - occ) * tx_mid);
 }
 
@@ -314,6 +344,7 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
     float tx_high = 0.0f;
     float directivity_val = 0.0f;
     _resolve_playback_occ_tx_directivity(occ_data, delta_seconds, true, occ_val, tx_low, tx_mid, tx_high, directivity_val);
+    _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high);
 
     IPLReflectionEffectParams ignored_params{};
     bool has_reverb = srv->peek_reverb_params_likely_available(source_handle);
@@ -369,6 +400,7 @@ void ResonancePlayer::_batch_apply_playback_params(ResonanceServer* srv, Resonan
         }
         pb->update_parameters(voice);
     }
+    batch_plays_without_source_ = false;
     last_pushed_playback_params_ = new_params;
     last_pushed_playback_params_valid_ = true;
 
@@ -497,6 +529,49 @@ void ResonancePlayer::set_pathing_probe_batch(int32_t p_handle) {
         batch_pathing_batch_ = batch_pathing_probe_batch_;
 }
 
+void ResonancePlayer::set_roof_path(const Vector3& p_gains, float p_length) {
+    ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_roof_path: the player must be batch_driven.");
+    ERR_FAIL_COND_MSG(!p_gains.is_finite() || !std::isfinite(p_length), "ResonancePlayer.set_roof_path: the values must be finite.");
+    batch_roof_target_ = { { p_gains.x, p_gains.y, p_gains.z }, p_length };
+    if (batch_roof_path_.length < 0.0f || !AudioStreamPlayer3D::is_playing())
+        batch_roof_path_ = batch_roof_target_;
+}
+
+// What the voices play now: the fades of the pathing run on the audio thread. A voice without a block yet starts with the
+// fetched paths.
+std::array<float, 3> ResonancePlayer::_played_pathing_gains(ResonanceServer* srv) const {
+    std::array<float, 3> gains{};
+    for (const ResonanceStreamPlayback* pb : batch_bound_voices_) {
+        if (!pb)
+            continue;
+        if (pb->pathing_played_gains_[0].load(std::memory_order_relaxed) < 0.0f) {
+            FetchedPathingParams fetched{};
+            return srv->fetch_pathing_params(source_handle, fetched) ? resonance::pathing_band_gains(fetched.params) : gains;
+        }
+        for (size_t b = 0; b < gains.size(); b++)
+            gains[b] = std::max(gains[b], pb->pathing_played_gains_[b].load(std::memory_order_relaxed));
+    }
+    return gains;
+}
+
+void ResonancePlayer::_apply_roof_path(ResonanceServer* srv, float p_attenuation, const OcclusionData& p_occ_data, float& r_low,
+                                       float& r_mid, float& r_high) {
+    if (batch_roof_path_.length < 0.0f)
+        return;
+    const std::array<float, 3> pathing = _played_pathing_gains(srv);
+    float at_length;
+    _compute_attenuation(batch_roof_path_.length, p_occ_data, at_length);
+    r_low = resonance::roof_path_transmission(r_low, batch_roof_path_.gains[0], at_length, p_attenuation, pathing[0]);
+    r_mid = resonance::roof_path_transmission(r_mid, batch_roof_path_.gains[1], at_length, p_attenuation, pathing[1]);
+    r_high = resonance::roof_path_transmission(r_high, batch_roof_path_.gains[2], at_length, p_attenuation, pathing[2]);
+}
+
+void ResonanceServer::set_batch_pathing_blend(int32_t next_handle, float weight) {
+    ERR_FAIL_COND_MSG(!std::isfinite(weight), "set_batch_pathing_blend: the weight must be finite.");
+    batch_pathing_next_ = next_handle;
+    batch_pathing_weight_ = CLAMP(weight, 0.0f, 1.0f);
+}
+
 void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) {
     PathingSources& p = batch_pathing_;
     // A server reinit drops every source; the new source_handle takes the requested batch without a fade.
@@ -507,20 +582,23 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
         batch_pathing_epoch_ = epoch;
         batch_pathing_sent_[0].handle = batch_pathing_sent_[1].handle = -1;
     }
-    if (p.incoming < 0 && batch_pathing_probe_batch_ != batch_pathing_batch_) {
+    const resonance::PathingBlend blend{ batch_pathing_probe_batch_, srv->get_batch_pathing_next(), srv->get_batch_pathing_weight() };
+    const int32_t beside = blend.beside(batch_pathing_batch_);
+    if (p.incoming < 0 && beside != batch_pathing_batch_) {
         if (!srv->is_pathing_enabled()) {
-            if (p.handle < 0)
+            if (_is_own_source(p.handle))
                 batch_pathing_batch_ = batch_pathing_probe_batch_;
         } else {
-            p.incoming = srv->create_source_handle(batch_pose_.origin, 0.0f, String(), 1);
+            const bool own = !_is_own_source(p.handle);
+            p.incoming = own ? source_handle : srv->create_source_handle(batch_pose_.origin, 0.0f, String(), 1);
             if (p.incoming >= 0) {
-                batch_pathing_incoming_batch_ = batch_pathing_probe_batch_;
+                batch_pathing_incoming_batch_ = beside;
                 batch_pathing_incoming_ready_ = false;
                 batch_pathing_sent_[1].handle = -1;
                 p.weight = 0.0f;
                 // The pathing uses the distance model of source_handle (_setup_attenuation).
                 const AttenuationSetupCache& a = attenuation_setup_cache_;
-                if (a.valid) {
+                if (a.valid && !own) {
                     PackedFloat32Array curve;
                     curve.resize(a.num_curve_samples);
                     for (int i = 0; i < a.num_curve_samples; i++)
@@ -530,18 +608,24 @@ void ResonancePlayer::_batch_sync_pathing(ResonanceServer* srv, double p_delta) 
             }
         }
     }
-    if (p.handle >= 0)
+    if (!_is_own_source(p.handle))
         _batch_send_pathing_update(srv, p.handle, batch_pathing_batch_);
     if (p.incoming >= 0) {
-        _batch_send_pathing_update(srv, p.incoming, batch_pathing_incoming_batch_);
+        if (!_is_own_source(p.incoming))
+            _batch_send_pathing_update(srv, p.incoming, batch_pathing_incoming_batch_);
         FetchedPathingParams fetched{};
-        if (!batch_pathing_incoming_ready_) {
+        const float target = blend.incoming_weight(batch_pathing_batch_, batch_pathing_incoming_batch_, p.weight);
+        if (p.weight == 0.0f && target == 0.0f) {
+            if (!_is_own_source(p.incoming))
+                srv->destroy_source_handle(p.incoming);
+            p.incoming = -1;
+        } else if (!batch_pathing_incoming_ready_) {
             batch_pathing_incoming_ready_ = srv->fetch_pathing_params(p.incoming, fetched);
-        } else if (p.weight < 1.0f) {
-            p.weight = std::min(1.0f, p.weight + static_cast<float>(p_delta / kPathingFadeSec));
-        } else {
+        } else if (p.weight != target) {
+            p.weight = resonance::pathing_blend_step(p.weight, target, static_cast<float>(p_delta / kPathingFadeSec));
+        } else if (p.weight == 1.0f) {
             // The voices had the full weight on the incoming source for a tick.
-            if (p.handle >= 0)
+            if (!_is_own_source(p.handle))
                 srv->destroy_source_handle(p.handle);
             p.handle = p.incoming;
             batch_pathing_sent_[0] = batch_pathing_sent_[1];
@@ -560,7 +644,7 @@ void ResonancePlayer::_batch_release_pathing(ResonanceServer* srv) {
         return;
     if (batch_pathing_epoch_ == srv->get_source_lifecycle_epoch()) {
         for (const int32_t h : {batch_pathing_.handle, batch_pathing_.incoming}) {
-            if (h >= 0)
+            if (!_is_own_source(h))
                 srv->destroy_source_handle(h);
         }
     }

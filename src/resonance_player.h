@@ -42,10 +42,13 @@
 #include "resonance_mixer_processor.h"
 #include "resonance_os_thread_id.h"
 #include "resonance_owner_link.h"
+#include "resonance_pathing_blend_policy.h"
+#include "resonance_pathing_edge_fade_policy.h"
 #include "resonance_processor_direct.h"
 #include "resonance_processor_path.h"
 #include "resonance_processor_reflection.h"
 #include "resonance_ring_buffer.h"
+#include "resonance_roof_path_policy.h"
 #include "resonance_server.h"
 #include "resonance_spawn_timing.h"
 #include "resonance_voice_virtualization_policy.h"
@@ -199,12 +202,12 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
         int32_t handle = -1;
         /// Gain of the last block; 0 lets the lane take another source.
         float gain = 0.0f;
-        /// Last path params, reused while live params are stale; their SH coeffs point into tail_sh_coeffs.
+        /// Last path params, reused while live params are stale; their SH coeffs point into tail_coeffs.
         IPLPathEffectParams tail_params{};
         bool tail_have_params = false;
         uint32_t tail_param_epoch = 0;
         /// Own copy of the SH coeffs (order 3 at most): the server may swap its caches while the tail still plays.
-        std::array<float, 16> tail_sh_coeffs{};
+        resonance::PathingCoeffs tail_coeffs{};
         void reset(int32_t p_handle);
     };
     std::array<PathingLane, 2> pathing_lanes_;
@@ -271,6 +274,9 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     float prev_conv_reflections_mix_level_ = 0.0f;
     float prev_parametric_reflections_mix_level_ = 0.0f; // Parametric and hybrid
     float prev_pathing_mix_level_ = 0.0f;
+    resonance::PathingPresence pathing_presence_; // Fyvem-Change: pathing-edge-fade.
+    /// Gain per band of the paths in the last block (Fyvem-Change: roof-path). Negative = no block since the start.
+    std::array<std::atomic<float>, 3> pathing_played_gains_{};
 
     int no_reverb_warn_count = 0;
 
@@ -359,7 +365,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     // Fyvem-Change: pathing-occluded-share. The pathing mix scaled by the occluded share of the direct path.
     float _pathing_level() const;
     bool _apply_pathing_lane(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs, PathingLane& lane, float gain,
-                             float& out_dbg);
+                             bool& has_path, float& out_dbg);
     void _process_passthrough_block();
     void _sync_params();
     void _note_mix_timing(int32_t frames);
@@ -714,10 +720,20 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int8_t batch_source_reflections_ = -1;
     /// set_pathing_probe_batch (Fyvem-Change: pathing-batch-select). -1 = the batch of pathing_probe_volume.
     int32_t batch_pathing_probe_batch_ = -1;
+    /// set_roof_path (Fyvem-Change: roof-path). batch_roof_path_ eases to the target while the source plays.
+    resonance::RoofPath batch_roof_target_;
+    resonance::RoofPath batch_roof_path_;
+    /// Every push of the playback parameters calls it: full, throttled, and on start.
+    void _apply_roof_path(ResonanceServer* srv, float p_attenuation, const OcclusionData& p_occ_data, float& r_low, float& r_mid, float& r_high);
+    std::array<float, 3> _played_pathing_gains(ResonanceServer* srv) const;
     /// After the first batch change a pathing-only source carries the pathing (batch_pathing_.handle); -1 = source_handle.
     /// A change adds an incoming pathing-only source on the new batch; once it has pathing results the voices fade to it
-    /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing).
+    /// over kPathingFadeSec. The old pathing-only source is destroyed; source_handle stops pathing until it takes the next batch. A blend holds the voices between
+    /// the two (Fyvem-Change: pathing-blend).
     PathingSources batch_pathing_{};
+    /// source_handle and the pathing-only source take turns, so a player never holds a third (Fyvem-Change: pathing-blend).
+    bool _is_own_source(int32_t p_handle) const { return p_handle < 0 || p_handle == source_handle; }
+    bool _own_source_carries_pathing() const { return _is_own_source(batch_pathing_.handle) || batch_pathing_.incoming == source_handle; }
     int32_t batch_pathing_batch_ = -1;
     int32_t batch_pathing_incoming_batch_ = -1;
     bool batch_pathing_incoming_ready_ = false;
@@ -742,6 +758,9 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     Vector3 _source_position() const;
     bool _batch_finish_or_drain(ResonanceServer* srv, double p_delta);
     void _batch_send_source_update(ResonanceServer* srv);
+    /// Until the parameters of a source reach the voices.
+    bool batch_plays_without_source_ = false;
+    void _batch_play_without_source(ResonanceServer* srv);
     void _batch_sync_pathing(ResonanceServer* srv, double p_delta);
     void _batch_send_pathing_update(ResonanceServer* srv, int32_t p_handle, int32_t p_batch);
     void _batch_release_pathing(ResonanceServer* srv);
@@ -977,6 +996,10 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// does not send to the shared listener reverb. Batch-driven players only.
     void set_source_reflections(bool p_enabled);
     void set_pathing_probe_batch(int32_t p_handle);
+    /// The way over the roofs to the listener: the gains of the low, mid and high bands after the diffraction, without the
+    /// distance attenuation, and the length (m) to read the distance attenuation at. It is the lower limit of what the
+    /// occluded part of the direct path lets through. Zero gains take it away. Batch-driven players only.
+    void set_roof_path(const Vector3& p_gains, float p_length);
     /// Linear direct gain at the listener (volume, distance attenuation, occlusion and mid-band transmission) of the last
     /// batch tick; 0 while not playing or before the source exists.
     float internal_get_batch_direct_gain() const { return batch_direct_gain_; }

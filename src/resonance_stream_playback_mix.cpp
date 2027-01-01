@@ -3,6 +3,7 @@
 #include "resonance_geometry_gate_ingest_policy.h"
 #include "resonance_log.h"
 #include "resonance_math.h"
+#include "resonance_pathing_edge_fade_policy.h"
 #include "resonance_pathing_fetch_policy.h"
 #include "resonance_pathing_inputs_policy.h"
 #include "resonance_playback_fade.h"
@@ -434,6 +435,8 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
     // A mix of 0 still runs the path effect on silence so the ramp stays continuous for unmute.
     if (!srv || !srv->is_pathing_enabled() || !params_current.enable_reverb) {
         prev_pathing_mix_level_ = _pathing_level();
+        for (std::atomic<float>& gain : pathing_played_gains_)
+            gain.store(0.0f, std::memory_order_relaxed);
         return 0.0f;
     }
 
@@ -465,12 +468,21 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
 
     float dbg_path = 0.0f;
     bool applied = false;
+    bool has_path = false;
+    std::array<float, 3> played{}; // Fyvem-Change: roof-path.
     for (int l = 0; l < 2; l++) {
         PathingLane& lane = pathing_lanes_[static_cast<size_t>(l)];
-        if (lane.gain > 0.0f || gains[l] > 0.0f)
-            applied |= _apply_pathing_lane(srv, listener_cs, lane, gains[l], dbg_path);
+        if ((lane.gain > 0.0f || gains[l] > 0.0f) && _apply_pathing_lane(srv, listener_cs, lane, gains[l], has_path, dbg_path)) {
+            applied = true;
+            const std::array<float, 3> bands = resonance::pathing_band_gains(lane.tail_params);
+            for (size_t b = 0; b < bands.size(); b++)
+                played[b] += bands[b] * gains[l] * params_current.pathing_mix_level;
+        }
         lane.gain = gains[l];
     }
+    for (size_t b = 0; b < played.size(); b++)
+        pathing_played_gains_[b].store(played[b], std::memory_order_relaxed);
+    pathing_presence_.step(has_path, static_cast<float>(frame_size_) / current_sample_rate);
     if (!applied)
         return 0.0f;
     prev_pathing_mix_level_ = _pathing_level();
@@ -479,7 +491,7 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
 }
 
 bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs, PathingLane& lane,
-                                                  float gain, float& out_dbg) {
+                                                  float gain, bool& has_path, float& out_dbg) {
     FetchedPathingParams fetched{};
     const bool fetch_ok = srv->fetch_pathing_params(lane.handle >= 0 ? lane.handle : current_source_handle, fetched);
     const bool pathing_current = srv->are_pathing_results_current();
@@ -489,7 +501,20 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
         path_params = fetched.params;
         path_params.order = resonance::pathing_apply_order(srv->get_ambisonic_order());
         // Copied so the end-of-stream Apply keeps these SH coefficients across cache swaps.
-        lane.tail_sh_coeffs = fetched.shCoeffs;
+        // Fyvem-Change: pathing-edge-fade.
+        resonance::PathingCoeffs live;
+        live.sh = fetched.shCoeffs;
+        std::copy_n(fetched.params.eqCoeffs, live.eq.size(), live.eq.begin());
+        has_path |= live.energy() > 0.0f;
+        const float block_seconds = static_cast<float>(frame_size_) / current_sample_rate;
+        if (lane.tail_have_params) {
+            resonance::pathing_ease_coeffs(lane.tail_coeffs, live, pathing_presence_.share, block_seconds);
+        } else {
+            lane.tail_coeffs = live;
+            for (float& c : lane.tail_coeffs.sh)
+                c *= pathing_presence_.share;
+        }
+        std::copy(lane.tail_coeffs.eq.begin(), lane.tail_coeffs.eq.end(), path_params.eqCoeffs);
         lane.tail_have_params = true;
         lane.tail_param_epoch = path_epoch;
     } else {
@@ -500,6 +525,7 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
             return false;
         }
         path_params = lane.tail_params;
+        has_path |= lane.tail_coeffs.energy() > 0.0f; // The last path still plays.
         path_params.order = resonance::pathing_apply_order(srv->get_ambisonic_order());
     }
 
@@ -511,7 +537,7 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
         path_params.hrtf = nullptr;
         path_params.binaural = IPL_FALSE;
     }
-    path_params.shCoeffs = lane.tail_sh_coeffs.data();
+    path_params.shCoeffs = lane.tail_coeffs.sh.data();
     if (fetch_ok)
         lane.tail_params = path_params;
 
@@ -520,8 +546,8 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
     instrumentation_last_pathing_order.store(path_order, std::memory_order_relaxed);
     if (path_order >= 0) {
         double sum_sq = 0.0;
-        for (int i = 0; i < n && i < static_cast<int>(lane.tail_sh_coeffs.size()); i++) {
-            const double c = static_cast<double>(lane.tail_sh_coeffs[static_cast<size_t>(i)]);
+        for (int i = 0; i < n && i < static_cast<int>(lane.tail_coeffs.sh.size()); i++) {
+            const double c = static_cast<double>(lane.tail_coeffs.sh[static_cast<size_t>(i)]);
             sum_sq += c * c;
         }
         const float energy = static_cast<float>(sum_sq);
