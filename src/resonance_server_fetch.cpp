@@ -584,8 +584,13 @@ void ResonanceServer::_worker_sync_fetch_caches(resonance::SimulationAccess acce
         reverb_param_cache_front_.store(reverb_back, std::memory_order_release);
     if (refresh_reflection_outputs && _any_reflection_type(_uses_convolution_or_hybrid_or_tan))
         reflection_param_cache_front_.store(refl_back, std::memory_order_release);
-    if (refresh_pathing_outputs)
+    if (refresh_pathing_outputs) {
         pathing_param_cache_front_.store(path_back, std::memory_order_release);
+        for (int32_t handle : handles) {
+            if (source_table_.takes_part_in(resonance::SourcePass::kPathing, handle) && !source_table_.is_attach_pending(handle))
+                source_table_.pathing_published(handle);
+        }
+    }
 
     if (refresh_direct_outputs)
         instrumentation_worker_us_sync_fetch_occlusion.store(us_occ, std::memory_order_relaxed);

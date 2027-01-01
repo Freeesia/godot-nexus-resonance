@@ -12,6 +12,7 @@
 #include "resonance_utils.h"
 #include <cstdint>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <mutex>
 #include <vector>
 
@@ -108,8 +109,10 @@ int32_t ResonanceServer::create_source_handle(Vector3 pos, float radius, const S
     }
     const bool attach_pathing = resonance::source_sim_pathing_enabled(
         pathing_enabled_override, pathing_enabled, output_reverb_enabled.load(std::memory_order_acquire));
-    if (handle < kMaxCacheHandles)
+    if (handle < kMaxCacheHandles) {
         _retire_reflection_ir_for_handle(handle);
+        source_created_msec_[static_cast<size_t>(handle)].store(Time::get_singleton()->get_ticks_msec(), std::memory_order_release);
+    }
     SourceUpdateParams initial = _default_new_source_params();
     initial.position = pos;
     initial.radius = radius;
@@ -213,6 +216,7 @@ bool ResonanceServer::try_update_source(int32_t handle, const SourceUpdateParams
     if (!src)
         return false;
     _update_source_internal(access, src, handle, params);
+    source_table_.owner_update_applied(handle);
     iplSourceRelease(&src);
     if (schedule_direct && handle >= 0 && handle < kMaxCacheHandles &&
         source_table_.takes_part_in(resonance::SourcePass::kDirect, handle)) {
@@ -232,6 +236,8 @@ int ResonanceServer::_apply_source_update_batch(resonance::SimulationAccess acce
     for (const SourceTable::QueuedUpdate& update : batch) {
         if (source_table_.replace_pending_add_initial(update.handle, update.params))
             continue;
+        if (!access.direct_only())
+            source_table_.owner_update_applied(update.handle);
         IPLSource src = source_manager.get_source(update.handle);
         if (!src)
             continue;

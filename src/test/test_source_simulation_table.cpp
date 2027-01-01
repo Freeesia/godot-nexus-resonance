@@ -279,6 +279,24 @@ TEST_CASE("a new source takes part in direct and reflections until its first upd
     REQUIRE_FALSE(table.is_direct_ready(1));
 }
 
+TEST_CASE("a new source waits for a direct result of its owner's params", "[source_simulation_table]") {
+    Table table;
+    attach(table, 1, true);
+    table.direct_published(1, table.readiness_generation());
+    REQUIRE(table.is_direct_ready(1));
+    REQUIRE(table.is_owner_result_pending(1));
+
+    table.owner_update_applied(1);
+    REQUIRE(table.is_owner_result_pending(1));
+    table.direct_published(1, table.readiness_generation());
+    REQUIRE_FALSE(table.is_owner_result_pending(1));
+
+    create(table, 2, 0, true);
+    REQUIRE(table.replace_pending_add_initial(2, FakeParams{2}));
+    table.direct_published(2, table.readiness_generation());
+    REQUIRE_FALSE(table.is_owner_result_pending(2));
+}
+
 TEST_CASE("a destroyed source takes part in nothing", "[source_simulation_table]") {
     Table table;
     FakeSource source;

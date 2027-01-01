@@ -109,6 +109,8 @@ class SourceSimulationTable {
             const auto h = static_cast<std::size_t>(handle);
             reflections_pending_[h].store(true, std::memory_order_release);
             store_outputs(h, true, true, false, takes_part_in_pathing);
+            pathing_pending_[h].store(1, std::memory_order_release);
+            owner_inputs_[h].store(kOwnerInputsMissing, std::memory_order_release);
             direct_readiness_.reset_source(handle);
         }
         std::lock_guard<std::mutex> lock(lifecycle_mutex_);
@@ -142,6 +144,7 @@ class SourceSimulationTable {
         for (PendingAdd& add : pending_adds_) {
             if (add.handle == handle) {
                 add.initial = params;
+                owner_update_applied(handle);
                 return true;
             }
         }
@@ -240,8 +243,35 @@ class SourceSimulationTable {
     uint32_t readiness_generation() const { return direct_readiness_.current_generation(); }
 
     void direct_published(int32_t handle, uint32_t readiness_generation) {
+        if (!fits(handle))
+            return;
+        direct_readiness_.mark_published(handle, readiness_generation);
+        uint8_t set = kOwnerInputsSet;
+        owner_inputs_[static_cast<std::size_t>(handle)].compare_exchange_strong(set, kOwnerInputsPublished, std::memory_order_acq_rel);
+    }
+
+    /// The owner's params reached the simulation, the wet inputs included.
+    void owner_update_applied(int32_t handle) {
+        uint8_t missing = kOwnerInputsMissing;
         if (fits(handle))
-            direct_readiness_.mark_published(handle, readiness_generation);
+            owner_inputs_[static_cast<std::size_t>(handle)].compare_exchange_strong(missing, kOwnerInputsSet, std::memory_order_acq_rel);
+    }
+
+    /// Lock-free; true until a direct pass has published a result of the owner's params. Before that the results come
+    /// from the initial params, which have no pathing.
+    bool is_owner_result_pending(int32_t handle) const {
+        return fits(handle) && owner_inputs_[static_cast<std::size_t>(handle)].load(std::memory_order_acquire) != kOwnerInputsPublished;
+    }
+
+    /// Lock-free; true until a pathing pass has published a result, even an empty one, for the source.
+    bool is_first_pathing_pending(int32_t handle) const {
+        return takes_part_in(SourcePass::kPathing, handle) &&
+               pathing_pending_[static_cast<std::size_t>(handle)].load(std::memory_order_acquire) != 0;
+    }
+
+    void pathing_published(int32_t handle) {
+        if (fits(handle))
+            pathing_pending_[static_cast<std::size_t>(handle)].store(0, std::memory_order_release);
     }
 
     bool is_direct_ready(int32_t handle) const { return fits(handle) && direct_readiness_.is_direct_ready(handle); }
@@ -364,6 +394,10 @@ class SourceSimulationTable {
     uint64_t inputs_generation(SimulationAccess) const { return inputs_generation_; }
 
   private:
+    static constexpr uint8_t kOwnerInputsPublished = 0;
+    static constexpr uint8_t kOwnerInputsSet = 1;
+    static constexpr uint8_t kOwnerInputsMissing = 2;
+
     static constexpr std::size_t kDirectOutput = 0;
     static constexpr std::size_t kReflectionsOutput = 1;
     static constexpr std::size_t kRealtimeReflectionsOutput = 2;
@@ -427,6 +461,8 @@ class SourceSimulationTable {
     std::vector<SourceRef> pending_removes_;
     std::vector<int32_t> pending_removed_handles_;
     std::array<std::atomic<uint8_t>, N> attach_pending_{};
+    std::array<std::atomic<uint8_t>, N> pathing_pending_{};
+    std::array<std::atomic<uint8_t>, N> owner_inputs_{};
     std::atomic<uint32_t> lifecycle_epoch_{1};
 
     mutable std::mutex update_mutex_;
