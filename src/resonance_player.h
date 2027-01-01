@@ -816,7 +816,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool _playback_reflections() const {
         return batch_driven_ ? batch_reflections_audible_ : config_cache_.reflections_enabled != 0;
     }
-    void _note_reflection_round_silence(const ResonanceStreamPlayback* voice);
+    void _note_reflection_round_silence(ResonanceStreamPlayback& voice);
     bool _shared_reflection_live() const {
         return shared_reflection_state_.load(std::memory_order_acquire) == SharedReflectionState::kLive;
     }
@@ -831,7 +831,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int shared_reflection_tail_samples() const;
     bool reflection_try_drain_tail(ResonanceStreamPlayback* voice, bool& out_reverb_to_player);
     IPLAudioBuffer* shared_reflection_direct_output();
-    void _zero_shared_reflection_accum();
+    void _zero_shared_reflection_accum(ResonanceStreamPlayback& voice);
     void _collect_simulation_source_handles(std::vector<int32_t>& out) const;
     bool _live_voice_uses_source(int32_t handle) const;
     int32_t _first_live_voice_source(uint32_t* out_epoch) const;

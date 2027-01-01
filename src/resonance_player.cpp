@@ -1185,8 +1185,9 @@ void ResonancePlayer::_destroy_owned_sources_for_shutdown() {
     }
 }
 
-void ResonancePlayer::_zero_shared_reflection_accum() {
-    if (!_shared_reflection_live() || !shared_refl_accum_.data || shared_refl_frame_size_ <= 0)
+void ResonancePlayer::_zero_shared_reflection_accum(ResonanceStreamPlayback& voice) {
+    const SharedReflectionUse shared_reflection_use(voice);
+    if (!shared_reflection_use.held() || !_shared_reflection_live() || !shared_refl_accum_.data || shared_refl_frame_size_ <= 0)
         return;
     for (int c = 0; c < shared_refl_accum_.numChannels; ++c) {
         if (shared_refl_accum_.data[c])
@@ -1317,7 +1318,7 @@ void ResonancePlayer::reflection_round_enter(ResonanceStreamPlayback* voice) {
         refl_round_eq_[1] = 1.0f;
         refl_round_eq_[2] = 1.0f;
         refl_round_delay_ = -1;
-        _zero_shared_reflection_accum();
+        _zero_shared_reflection_accum(*voice);
     }
     if (refl_round_seen_ < kReflectionRoundVoices)
         refl_round_voices_[refl_round_seen_] = voice;
@@ -1327,7 +1328,10 @@ void ResonancePlayer::reflection_round_enter(ResonanceStreamPlayback* voice) {
 }
 
 void ResonancePlayer::reflection_round_add(ResonanceStreamPlayback* voice) {
-    if (!voice || !_shared_reflection_live() || !shared_refl_accum_.data)
+    if (!voice)
+        return;
+    const SharedReflectionUse shared_reflection_use(*voice);
+    if (!shared_reflection_use.held() || !_shared_reflection_live() || !shared_refl_accum_.data)
         return;
     if (!voice->params_current.enable_reverb)
         return;
@@ -1486,13 +1490,16 @@ void ResonancePlayer::reflection_round_leave(ResonanceStreamPlayback* voice) {
         reflection_apply_outside_block(voice);
         refl_round_seen_ = 0;
         refl_round_closer_ = nullptr;
-        _note_reflection_round_silence(voice);
+        _note_reflection_round_silence(*voice);
     }
 }
 
 // A player that stopped reflecting still gets an Apply with silent input each round, which plays the rest of the tail.
-void ResonancePlayer::_note_reflection_round_silence(const ResonanceStreamPlayback* voice) {
-    if (!batch_driven_ || !_shared_reflection_live() || refl_round_have_dry_ || voice->params_current.enable_reflections) {
+void ResonancePlayer::_note_reflection_round_silence(ResonanceStreamPlayback& voice) {
+    const SharedReflectionUse shared_reflection_use(voice);
+    if (!shared_reflection_use.held())
+        return;
+    if (!batch_driven_ || !_shared_reflection_live() || refl_round_have_dry_ || voice.params_current.enable_reflections) {
         refl_silent_rounds_ = 0;
         return;
     }
