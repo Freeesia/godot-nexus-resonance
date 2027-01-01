@@ -237,6 +237,9 @@ class ResonanceServer : public Object {
     // The audio thread reads the mixer through MixerReadGuard (atomic reader count, no mutex). Main and worker
     // threads swap or release it only once no reader holds it.
     std::atomic<IPLReflectionMixer> reflection_mixer_{nullptr};
+    /// Fyvem-Change: parallel-mix-safe. An IPLReflectionMixer sums without a lock, so convolved sources sum here: channel after channel.
+    std::vector<float> source_reflection_sum_;
+    std::atomic_flag source_reflection_sum_busy_ = ATOMIC_FLAG_INIT;
     mutable std::atomic<int> reflection_mixer_readers_{0};
     /// Releases deferred because a reader still held the mixer after the wait timeout.
     mutable std::atomic<uint64_t> reflection_mixer_release_deferred_{0};
@@ -1011,6 +1014,12 @@ class ResonanceServer : public Object {
     IPLOpenCLDevice get_opencl_device_handle() const { return steam_audio_context_ ? steam_audio_context_->get_opencl_device() : nullptr; }
     IPLRadeonRaysDevice get_radeon_rays_device_handle() const { return steam_audio_context_ ? steam_audio_context_->get_radeon_rays_device() : nullptr; }
     IPLHRTF get_hrtf_handle() const { return steam_audio_context_ ? steam_audio_context_->get_hrtf() : nullptr; }
+    /// Fyvem-Change: parallel-mix-safe. For binaural effects that voices apply; valid while get_hrtf_handle() is.
+    ResonanceSteamAudioContext::HrtfLoan borrow_hrtf() const { return ResonanceSteamAudioContext::HrtfLoan(*steam_audio_context_); }
+    /// Fyvem-Change: parallel-mix-safe. Adds one source's convolution output to the sum the bus effect takes. Any mix thread.
+    void add_source_reflections(const IPLAudioBuffer& ambisonic);
+    /// Fyvem-Change: parallel-mix-safe. Adds the sum since the last call to ambisonic and clears it.
+    void take_source_reflections(IPLAudioBuffer& ambisonic);
     IPLReflectionMixer get_reflection_mixer_handle() const;
     uint64_t get_reflection_mixer_release_deferred_count() const;
     /// Alias of get_reflection_mixer_release_deferred_count.
@@ -1276,6 +1285,11 @@ class ResonanceServer : public Object {
     /// Reflection type of a simulation source: reflection_type for the listener reverb source, else the per-source type.
     int get_reflection_type_of(int32_t handle) const {
         return handle == get_listener_reverb_source_handle() ? reflection_type : get_source_reflection_type();
+    }
+    /// Fyvem-Change: parallel-mix-safe. True when an effect writes into the IPLReflectionMixer itself.
+    bool feeds_ipl_reflection_mixer() const {
+        return reflection_type == resonance::kReflectionConvolution || reflection_type == resonance::kReflectionTan ||
+               get_source_reflection_type() == resonance::kReflectionTan;
     }
     /// True when convolution reflections feed the shared reflection mixer.
     bool uses_reflection_mixer() const {

@@ -299,6 +299,12 @@ IPLHRTF ResonanceSteamAudioContext::get_hrtf() const {
     return hrtf_[0];
 }
 
+ResonanceSteamAudioContext::HrtfLoan::HrtfLoan(const ResonanceSteamAudioContext& context) : busy_(context.hrtf_busy_) {
+    while (busy_.exchange(true, std::memory_order_acquire)) {
+    }
+    hrtf_ = context.get_hrtf();
+}
+
 void ResonanceSteamAudioContext::shutdown() {
     if (!context_)
         return;

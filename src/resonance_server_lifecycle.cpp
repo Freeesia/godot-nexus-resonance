@@ -547,6 +547,7 @@ bool ResonanceServer::_init_scene_and_simulator() {
             steam_audio_context_.reset();
             return false;
         }
+        source_reflection_sum_.assign(static_cast<size_t>(rs.numChannels) * static_cast<size_t>(frame_size), 0.0f);
         _set_reflection_mixer(tmp_mixer);
     }
 

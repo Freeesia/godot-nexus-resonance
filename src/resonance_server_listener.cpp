@@ -5,6 +5,7 @@
 #include "resonance_reflection_mixer_policy.h"
 #include "resonance_server.h"
 #include "resonance_utils.h"
+#include <algorithm>
 #include <chrono>
 #include <climits>
 #include <cstring>
@@ -34,6 +35,24 @@ IPLCoordinateSpace3 ResonanceServer::get_current_listener_coords() {
 
 IPLReflectionMixer ResonanceServer::get_reflection_mixer_handle() const {
     return reflection_mixer_.load(std::memory_order_acquire);
+}
+
+void ResonanceServer::add_source_reflections(const IPLAudioBuffer& ambisonic) {
+    while (source_reflection_sum_busy_.test_and_set(std::memory_order_acquire))
+        std::this_thread::yield();
+    float* sum = source_reflection_sum_.data();
+    for (int c = 0; c < ambisonic.numChannels; ++c)
+        for (int i = 0; i < ambisonic.numSamples; ++i)
+            *sum++ += ambisonic.data[c][i];
+    source_reflection_sum_busy_.clear(std::memory_order_release);
+}
+
+void ResonanceServer::take_source_reflections(IPLAudioBuffer& ambisonic) {
+    const float* sum = source_reflection_sum_.data();
+    for (int c = 0; c < ambisonic.numChannels; ++c)
+        for (int i = 0; i < ambisonic.numSamples; ++i)
+            ambisonic.data[c][i] += *sum++;
+    std::fill(source_reflection_sum_.begin(), source_reflection_sum_.end(), 0.0f);
 }
 
 uint64_t ResonanceServer::get_reflection_mixer_release_deferred_count() const {

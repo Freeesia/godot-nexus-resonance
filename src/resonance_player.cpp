@@ -175,6 +175,16 @@ void ResonanceStreamPlayback::update_parameters(const PlaybackParameters& p_para
     params_ever_synced_.store(true, std::memory_order_release);
 }
 
+int64_t ResonanceStreamPlayback::_get_parallel_mix_group() const {
+    // TrueAudio Next feeds one device from every source.
+    const ResonanceServer* srv = ResonanceServer::get_singleton();
+    if (srv && srv->get_source_reflection_type() == resonance::kReflectionTan)
+        return 0;
+    const auto owner_lease = owner_link_->lease();
+    const ResonancePlayer* owner = owner_lease.get();
+    return static_cast<int64_t>(owner ? owner->get_instance_id() : get_instance_id());
+}
+
 void ResonanceStreamPlayback::_start(double from_pos) {
     const auto owner_lease = owner_link_->lease();
     ResonancePlayer* owner = owner_lease.get();
@@ -1394,8 +1404,13 @@ bool ResonancePlayer::reflection_try_apply(ResonanceStreamPlayback* voice, bool&
         auto mixer_guard = srv->scoped_mixer_read();
         IPLReflectionMixer mixer = mixer_guard.get();
         if (mixer && shared_refl_accum_.data) {
-            fed = shared_reflection_.process_mix(shared_refl_accum_, params, mixer, shared_prev_conv_mix_, curr_mix, 1.0f);
+            // Fyvem-Change: parallel-mix-safe. TrueAudio Next has no output of its own.
+            const bool own_output = refl_type == resonance::kReflectionConvolution;
+            fed = shared_reflection_.process_mix(shared_refl_accum_, params, own_output ? nullptr : mixer, shared_prev_conv_mix_, curr_mix,
+                                                 1.0f);
             if (fed) {
+                if (own_output)
+                    srv->add_source_reflections(*shared_reflection_.get_direct_output_buffer());
                 shared_prev_conv_mix_ = curr_mix;
                 srv->record_mixer_feed();
                 out_dbg_reverb = curr_mix;
@@ -1459,7 +1474,13 @@ bool ResonancePlayer::reflection_try_drain_tail(ResonanceStreamPlayback* voice, 
         auto mixer_guard = srv->scoped_mixer_read();
         IPLReflectionMixer mixer = mixer_guard.get();
         if (mixer) {
-            const IPLAudioEffectState state = shared_reflection_.tail_apply_to_mixer(&params, mixer);
+            // Fyvem-Change: parallel-mix-safe.
+            const bool own_output = refl_type == resonance::kReflectionConvolution;
+            const int tail_before = shared_reflection_.get_tail_size_samples();
+            const IPLAudioEffectState state =
+                own_output ? shared_reflection_.tail_apply_direct(&params) : shared_reflection_.tail_apply_to_mixer(&params, mixer);
+            if (own_output && shared_reflection_.get_tail_size_samples() < tail_before)
+                srv->add_source_reflections(*shared_reflection_.get_direct_output_buffer());
             produced = resonance::reflection_eos_tail_produced(state == IPL_AUDIOEFFECTSTATE_TAILCOMPLETE);
             if (produced)
                 srv->record_mixer_feed();

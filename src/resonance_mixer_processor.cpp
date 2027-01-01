@@ -4,6 +4,7 @@
 #include "resonance_log.h"
 #include "resonance_mixer_carry_policy.h"
 #include "resonance_server.h"
+#include <algorithm>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <limits>
@@ -315,8 +316,16 @@ bool ResonanceMixerProcessor::process_mixer_return(IPLReflectionMixer mixer_hand
     else
         params.numChannels = sa_ambisonic_buffer.numChannels;
 
-    iplReflectionMixerApply(mixer_handle, &params, &sa_ambisonic_buffer);
     ResonanceServer* srv_bus = ResonanceServer::get_singleton();
+    // Fyvem-Change: parallel-mix-safe.
+    if (!srv_bus || srv_bus->feeds_ipl_reflection_mixer()) {
+        iplReflectionMixerApply(mixer_handle, &params, &sa_ambisonic_buffer);
+    } else {
+        for (int c = 0; c < sa_ambisonic_buffer.numChannels; ++c)
+            std::fill_n(sa_ambisonic_buffer.data[c], frame_size, 0.0f);
+    }
+    if (srv_bus)
+        srv_bus->take_source_reflections(sa_ambisonic_buffer);
     _decode_ambisonic_to_stereo_buffer(&sa_ambisonic_buffer, listener_coords, srv_bus && srv_bus->use_reverb_binaural());
 
     if (frame_count < frame_size && !s_frame_count_small_warned) {

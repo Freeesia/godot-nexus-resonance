@@ -9,6 +9,8 @@ using namespace godot;
 void ResonanceStreamPlayback::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_base_playback"), &ResonanceStreamPlayback::get_base_playback);
     ClassDB::bind_method(D_METHOD("get_inner_stream_playback"), &ResonanceStreamPlayback::get_inner_stream_playback);
+    // Fyvem-Change: parallel-mix-safe. The hash is that of every "int f() const" virtual, such as _get_loop_count.
+    BIND_VIRTUAL_METHOD(ResonanceStreamPlayback, _get_parallel_mix_group, 3905245786);
 }
 
 void ResonanceStream::_bind_methods() {
