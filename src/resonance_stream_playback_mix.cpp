@@ -1038,7 +1038,12 @@ int32_t ResonanceStreamPlayback::_mix_drain_zero_input_tails(AudioFrame* buffer,
     auto eos_pull_plan = [&](bool gate_open, ResonanceServer* srv) -> resonance::TailDrainEosPullPlan {
         const int direct_tail = direct_processor.get_tail_size_samples();
         ResonancePlayer* owner = owner_player();
-        const int reflection_tail = owner ? owner->shared_reflection_tail_samples() : 0;
+        int reflection_tail = 0;
+        {
+            const SharedReflectionUse shared_reflection_use(*this);
+            if (owner && shared_reflection_use.held())
+                reflection_tail = owner->shared_reflection_tail_samples();
+        }
         const bool reflection_have_params = owner && srv && owner->shared_reflection_tail_applyable(srv);
         const int path_tail = std::max(pathing_lanes_[0].processor.get_tail_size_samples(),
                                        pathing_lanes_[1].processor.get_tail_size_samples());

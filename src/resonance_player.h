@@ -190,7 +190,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     bool convolution_try_enter();
     void convolution_leave();
     void block_convolution_for_source_release();
-    int convolution_apply_depth() const { return convolution_apply_depth_.load(std::memory_order_acquire); }
+    int convolution_apply_depth() const { return convolution_apply_depth_.load(std::memory_order_seq_cst); }
     IPLContext context = nullptr;
     uint64_t next_prewarm_retry_msec_ = 0;
 
