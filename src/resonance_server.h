@@ -1342,7 +1342,7 @@ class ResonanceServer : public Object {
     void update_batch_bands(const PackedFloat32Array& direct_db);
     /// Linear direct gain at the listener of each set_batch_players slot (volume, distance attenuation, occlusion and
     /// mid-band transmission), 0 for an empty or silent slot. For choosing the sources with per-source reflections.
-    PackedFloat32Array get_batch_direct_gains() const;
+    PackedFloat32Array get_batch_direct_gains();
     void internal_release_batch_slot(int32_t index, const ResonancePlayer* player);
     bool is_listener_batch_driven() const { return listener_batch_driven_; }
     void set_listener_valid(bool valid);
