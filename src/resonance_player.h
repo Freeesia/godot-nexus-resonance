@@ -190,7 +190,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     bool convolution_try_enter();
     void convolution_leave();
     void block_convolution_for_source_release();
-    int convolution_apply_depth() const { return convolution_apply_depth_.load(std::memory_order_acquire); }
+    int convolution_apply_depth() const { return convolution_apply_depth_.load(std::memory_order_seq_cst); }
     IPLContext context = nullptr;
     uint64_t next_prewarm_retry_msec_ = 0;
 
@@ -225,6 +225,9 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     RingBuffer<float> output_ring_r;
     RingBuffer<float> output_ring_reverb_l;
     RingBuffer<float> output_ring_reverb_r;
+    // Fyvem-Change: voice-buffers. Held only while the player reflects.
+    void ensure_late_send_on_main(const ResonanceServer* srv);
+    void release_late_send();
     // Fyvem-Change: source-reflection-late-send. Delay of the per-source IR length and the delayed block.
     std::vector<float> late_send_l_;
     std::vector<float> late_send_r_;
@@ -237,8 +240,6 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     std::vector<float> temp_process_buffer_l;
     std::vector<float> temp_process_buffer_r;
 
-    std::vector<float> temp_reverb_buffer_l;
-    std::vector<float> temp_reverb_buffer_r;
     // Click guard for the split reverb output: fade to zero when the ring runs dry mid-callback.
     float reverb_ring_prev_l_ = 0.0f;
     float reverb_ring_prev_r_ = 0.0f;
@@ -745,11 +746,18 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool batch_pathing_incoming_ready_ = false;
     uint32_t batch_pathing_epoch_ = 0;
     /// Last update sent to the pathing-only sources (0 = handle, 1 = incoming).
-    struct SentPathingUpdate {
+    struct SentUpdate {
         int32_t handle = -1;
         ResonanceServer::SourceUpdateParams params{};
     };
-    SentPathingUpdate batch_pathing_sent_[2];
+    SentUpdate batch_pathing_sent_[2];
+    /// Fyvem-Change: reflection-source. source_handle of a batch-driven player simulates no reflections; this source
+    /// exists only while the player reflects or its tail still sounds.
+    std::atomic<int32_t> batch_reflection_handle_{-1};
+    SentUpdate batch_reflection_sent_;
+    /// Stays false until the first reflections result, except for voices that have not rendered a block yet: those wait
+    /// for it (reflection_decoder_should_wait_for_first_params), and one that already plays must not pause.
+    bool batch_reflections_audible_ = false;
     static constexpr double kPathingFadeSec = 0.5;
     float batch_direct_gain_ = 0.0f;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
@@ -791,6 +799,27 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void _ensure_voice_sources(ResonanceServer* srv);
     void ensure_shared_reflection_on_main(ResonanceServer* srv);
     void cleanup_shared_reflection();
+    void _release_shared_reflection_effect();
+    void _batch_sync_reflection(ResonanceServer* srv);
+    bool _batch_wants_reflections() const;
+    void _batch_release_reflection(ResonanceServer* srv);
+    bool _batch_late_reverb_send(const ResonanceServer* srv) const;
+    void _batch_send_reflection_update(ResonanceServer* srv);
+    bool _batch_voice_has_processed() const;
+    void _batch_copy_attenuation(ResonanceServer* srv, int32_t p_handle);
+    void _batch_send_update(ResonanceServer* srv, int32_t p_handle, const ResonanceServer::SourceUpdateParams& p_params,
+                            SentUpdate& r_sent);
+    int32_t _reflection_source_handle() const {
+        return batch_driven_ ? batch_reflection_handle_.load(std::memory_order_acquire) : source_handle;
+    }
+    /// The voices render per-source reflections.
+    bool _playback_reflections() const {
+        return batch_driven_ ? batch_reflections_audible_ : config_cache_.reflections_enabled != 0;
+    }
+    void _note_reflection_round_silence(ResonanceStreamPlayback& voice);
+    bool _shared_reflection_live() const {
+        return shared_reflection_state_.load(std::memory_order_acquire) == SharedReflectionState::kLive;
+    }
     static void shared_reflection_context_cleanup(void* userdata);
     void reflection_round_enter(ResonanceStreamPlayback* voice);
     void reflection_round_add(ResonanceStreamPlayback* voice);
@@ -802,7 +831,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int shared_reflection_tail_samples() const;
     bool reflection_try_drain_tail(ResonanceStreamPlayback* voice, bool& out_reverb_to_player);
     IPLAudioBuffer* shared_reflection_direct_output();
-    void _zero_shared_reflection_accum();
+    void _zero_shared_reflection_accum(ResonanceStreamPlayback& voice);
     void _collect_simulation_source_handles(std::vector<int32_t>& out) const;
     bool _live_voice_uses_source(int32_t handle) const;
     int32_t _first_live_voice_source(uint32_t* out_epoch) const;
@@ -823,7 +852,12 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     IPLAudioBuffer shared_refl_accum_{};
     IPLContext shared_refl_context_ = nullptr;
     int shared_refl_frame_size_ = 0;
-    bool shared_reflection_inited_ = false;
+    /// Fyvem-Change: reflection-memory. Main creates the effect (None to Live), the mix marks it Drained once a batch-driven
+    /// player no longer reflects and the tail has ended, and main then releases it or sets it Live again. The mix touches
+    /// the effect, the accumulator and the tail parameters only while Live.
+    enum class SharedReflectionState : uint8_t { kNone, kLive, kDrained };
+    std::atomic<SharedReflectionState> shared_reflection_state_{SharedReflectionState::kNone};
+    int refl_silent_rounds_ = 0;
     float shared_prev_conv_mix_ = 0.0f;
     float shared_prev_param_mix_ = 0.0f;
     IPLReflectionEffectParams shared_tail_params_{};
@@ -988,7 +1022,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     bool get_show_directivity_gizmo() const { return show_directivity_gizmo_; }
 
     /// Stops _process and _physics_process. ResonanceServer.update_batch then drives the node each frame with its pose
-    /// and volume; volume_db and max_db are no longer read.
+    /// and volume; volume_db and max_db are no longer read. Set it before the node enters the tree.
     void set_batch_driven(bool p_enable);
     bool is_batch_driven() const { return batch_driven_; }
     /// Audio Submix (FiveM): RadioFX chain before the spatial split, stereo gain after binaural. Batch-driven players only.
