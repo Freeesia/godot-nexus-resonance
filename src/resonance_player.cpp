@@ -607,6 +607,9 @@ void ResonancePlayer::_broadcast_update_parameters(const PlaybackParameters& p) 
 void ResonancePlayer::_detach_playback_source_retains() {
     PlaybackParameters p;
     p.source_handle = -1;
+    // Fyvem-Change: remove-silent. Without a source a voice plays its input as it is, with no attenuation, and a voice that
+    // outlives its player also loses the node volume.
+    p.virtualized = true;
     _broadcast_update_parameters(p);
     if (ResonanceStreamPlayback* pb = _get_resonance_playback()) {
         bool listed = false;

@@ -65,13 +65,17 @@ TEST_CASE("EOS TAN tail refreshes tanDevice from live device", "[reflection_fetc
 }
 
 TEST_CASE("decoder waits for the first reflection params so the transient is not consumed", "[reflection_fetch]") {
-    REQUIRE(resonance::reflection_decoder_should_wait_for_first_params(true, true, true, false, false));
-    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(true, true, true, true, false));
-    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(true, true, true, false, true));
-    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(false, true, true, false, false));
-    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(true, true, false, false, false));
+    REQUIRE(resonance::reflection_decoder_should_wait_for_first_params(false, true, true, true, false, false));
+    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(false, true, true, true, true, false));
+    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(false, true, true, true, false, true));
+    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(false, false, true, true, false, false));
+    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(false, true, true, false, false, false));
 }
 
 TEST_CASE("decoder does not wait for reflection params when only pathing enables reverb", "[reflection_fetch]") {
-    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(true, false, true, false, false));
+    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(false, true, false, true, false, false));
+}
+
+TEST_CASE("reflections joining a playing voice do not park its decoder", "[reflection_fetch]") {
+    REQUIRE_FALSE(resonance::reflection_decoder_should_wait_for_first_params(true, true, true, true, false, false));
 }

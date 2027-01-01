@@ -1420,14 +1420,12 @@ void ResonanceStreamPlayback::_mix_emit_output_frames(AudioFrame* buffer, int32_
 
 int32_t ResonanceStreamPlayback::_mix_virtualized(AudioFrame* buffer, int32_t frames, float rate_scale,
                                                   const Ref<AudioStreamPlayback>& base) {
+    base->mix_audio(rate_scale, frames);
+    // Fyvem-Change: remove-silent. The first silent buffer fades the last output, which the reset below clears.
+    resonance::pad_output_with_cosine_underrun_fade(buffer, frames, 0, last_mix_out_l_, last_mix_out_r_, last_mix_out_valid_);
     if (!voice_was_virtual_) {
         _reset_voice_dsp_state();
         voice_was_virtual_ = true;
-    }
-    base->mix_audio(rate_scale, frames);
-    for (int32_t i = 0; i < frames; i++) {
-        buffer[i].left = 0.0f;
-        buffer[i].right = 0.0f;
     }
     last_mix_out_l_ = 0.0f;
     last_mix_out_r_ = 0.0f;
@@ -1531,7 +1529,7 @@ int32_t ResonanceStreamPlayback::_mix(AudioFrame* buffer, float rate_scale, int3
         const int32_t reflection_source = owner ? owner->_reflection_source_handle() : current_source_handle;
         const bool fetch_ok = may_convolve && srv_guard->fetch_reverb_params(reflection_source, fetched_params, nullptr);
         const bool tail_applyable = owner && owner->shared_reflection_tail_applyable(srv_guard);
-        if (resonance::reflection_decoder_should_wait_for_first_params(params_current.enable_reverb,
+        if (resonance::reflection_decoder_should_wait_for_first_params(input_started, params_current.enable_reverb,
                                                                        params_current.enable_reflections, may_convolve, fetch_ok,
                                                                        tail_applyable)) {
             for (int32_t i = 0; i < frames; i++) {
