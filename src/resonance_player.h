@@ -47,6 +47,7 @@
 #include "resonance_processor_path.h"
 #include "resonance_processor_reflection.h"
 #include "resonance_ring_buffer.h"
+#include "resonance_roof_path_policy.h"
 #include "resonance_server.h"
 #include "resonance_spawn_timing.h"
 #include "resonance_voice_virtualization_policy.h"
@@ -273,6 +274,8 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     float prev_parametric_reflections_mix_level_ = 0.0f; // Parametric and hybrid
     float prev_pathing_mix_level_ = 0.0f;
     resonance::PathingPresence pathing_presence_; // Fyvem-Change: pathing-edge-fade.
+    /// Gain per band of the paths in the last block (Fyvem-Change: roof-path). Negative = no block since the start.
+    std::array<std::atomic<float>, 3> pathing_played_gains_{};
 
     int no_reverb_warn_count = 0;
 
@@ -716,6 +719,12 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     int8_t batch_source_reflections_ = -1;
     /// set_pathing_probe_batch (Fyvem-Change: pathing-batch-select). -1 = the batch of pathing_probe_volume.
     int32_t batch_pathing_probe_batch_ = -1;
+    /// set_roof_path (Fyvem-Change: roof-path). batch_roof_path_ eases to the target while the source plays.
+    resonance::RoofPath batch_roof_target_;
+    resonance::RoofPath batch_roof_path_;
+    /// Every push of the playback parameters calls it: full, throttled, and on start.
+    void _apply_roof_path(ResonanceServer* srv, float p_attenuation, const OcclusionData& p_occ_data, float& r_low, float& r_mid, float& r_high);
+    std::array<float, 3> _played_pathing_gains(ResonanceServer* srv) const;
     /// After the first batch change a pathing-only source carries the pathing (batch_pathing_.handle); -1 = source_handle.
     /// A change adds an incoming pathing-only source on the new batch; once it has pathing results the voices fade to it
     /// over kPathingFadeSec, and the old one is destroyed (source_handle only stops pathing).
@@ -979,6 +988,10 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// does not send to the shared listener reverb. Batch-driven players only.
     void set_source_reflections(bool p_enabled);
     void set_pathing_probe_batch(int32_t p_handle);
+    /// The way over the roofs to the listener: the gains of the low, mid and high bands after the diffraction, without the
+    /// distance attenuation, and the length (m) to read the distance attenuation at. It is the lower limit of what the
+    /// occluded part of the direct path lets through. Zero gains take it away. Batch-driven players only.
+    void set_roof_path(const Vector3& p_gains, float p_length);
     /// Linear direct gain at the listener (volume, distance attenuation, occlusion and mid-band transmission) of the last
     /// batch tick; 0 while not playing or before the source exists.
     float internal_get_batch_direct_gain() const { return batch_direct_gain_; }

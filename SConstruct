@@ -245,6 +245,7 @@ if build_tests:
         build_dir + "test/test_player_debug_hud_policy.cpp",
         build_dir + "test/test_listener_attenuation_policy.cpp",
         build_dir + "test/test_playback_attenuation_policy.cpp",
+        build_dir + "test/test_roof_path_policy.cpp",
         build_dir + "test/test_sim_distance_attenuation_policy.cpp",
         build_dir + "test/test_source_update_policy.cpp",
         build_dir + "test/test_spawn_timing.cpp",

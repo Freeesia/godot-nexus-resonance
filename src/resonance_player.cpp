@@ -217,6 +217,8 @@ void ResonanceStreamPlayback::_reset_voice_dsp_state() {
     prev_parametric_reflections_mix_level_ = 0.0f;
     prev_pathing_mix_level_ = 0.0f;
     pathing_presence_ = {};
+    for (std::atomic<float>& gain : pathing_played_gains_)
+        gain.store(-1.0f, std::memory_order_relaxed);
     // Shared reflection stays armed. Resetting it would cut the previous voice's tail.
     for (PathingLane& lane : pathing_lanes_)
         lane.reset(-1);
