@@ -82,19 +82,9 @@ ResonanceStreamPlayback::ResonanceStreamPlayback() {
     params_current.listener_orientation.right = {1, 0, 0};
     params_current.listener_orientation.origin = {0, 0, 0};
 
-    input_ring_l.resize(resonance::kRingBufferCapacity);
-    input_ring_r.resize(resonance::kRingBufferCapacity);
-    output_ring_l.resize(resonance::kRingBufferCapacity);
-    output_ring_r.resize(resonance::kRingBufferCapacity);
-    output_ring_reverb_l.resize(resonance::kRingBufferCapacity);
-    output_ring_reverb_r.resize(resonance::kRingBufferCapacity);
-
-    // _lazy_init resizes these to the server's frame size.
+    // _lazy_init sizes the rings, and resizes these to the server's frame size.
     temp_process_buffer_l.resize(resonance::kGodotDefaultFrameSize);
     temp_process_buffer_r.resize(resonance::kGodotDefaultFrameSize);
-
-    temp_reverb_buffer_l.resize(resonance::kMaxAudioFrameSize);
-    temp_reverb_buffer_r.resize(resonance::kMaxAudioFrameSize);
 
     memset(&sa_in_buffer, 0, sizeof(IPLAudioBuffer));
     memset(&sa_direct_out_buffer, 0, sizeof(IPLAudioBuffer));
@@ -979,6 +969,8 @@ int32_t ResonancePlayer::_create_simulation_source(ResonanceServer* srv) {
         return -1;
     const float eff_radius = _config_float("source_radius", 1.0f);
     const int pathing_override = _config_int("pathing_enabled_override", -1);
+    if (batch_driven_)
+        return srv->create_source_handle_without_reflections(_source_position(), eff_radius, get_path(), pathing_override);
     return srv->create_source_handle(_source_position(), eff_radius, get_path(), pathing_override);
 }
 
@@ -1134,9 +1126,10 @@ void ResonancePlayer::_block_live_convolution_and_wait() {
 
 void ResonancePlayer::_destroy_owned_sources_for_shutdown() {
     _block_live_convolution_and_wait();
+    std::vector<PendingVoiceSourceReclaim> doomed;
+    doomed.push_back({batch_reflection_handle_.load(std::memory_order_acquire), source_lifecycle_epoch_});
     cleanup_shared_reflection();
     _detach_playback_source_retains();
-    std::vector<PendingVoiceSourceReclaim> doomed;
     if (source_handle >= 0) {
         PendingVoiceSourceReclaim idle;
         idle.handle = source_handle;
@@ -1193,7 +1186,7 @@ void ResonancePlayer::_destroy_owned_sources_for_shutdown() {
 }
 
 void ResonancePlayer::_zero_shared_reflection_accum() {
-    if (!shared_refl_accum_.data || shared_refl_frame_size_ <= 0)
+    if (!_shared_reflection_live() || !shared_refl_accum_.data || shared_refl_frame_size_ <= 0)
         return;
     for (int c = 0; c < shared_refl_accum_.numChannels; ++c) {
         if (shared_refl_accum_.data[c])
@@ -1207,6 +1200,13 @@ void ResonancePlayer::shared_reflection_context_cleanup(void* userdata) {
 }
 
 void ResonancePlayer::cleanup_shared_reflection() {
+    _release_shared_reflection_effect();
+    refl_round_seen_ = 0;
+    refl_round_closer_ = nullptr;
+    refl_apply_reader_ = -1;
+}
+
+void ResonancePlayer::_release_shared_reflection_effect() {
     ResonanceServer* srv = ResonanceServer::get_singleton();
     if (srv)
         srv->unregister_ipl_context_client(this);
@@ -1221,13 +1221,12 @@ void ResonancePlayer::cleanup_shared_reflection() {
     memset(&shared_refl_accum_, 0, sizeof(shared_refl_accum_));
     shared_refl_context_ = nullptr;
     shared_refl_frame_size_ = 0;
-    shared_reflection_inited_ = false;
+    shared_reflection_state_.store(SharedReflectionState::kNone, std::memory_order_release);
+    batch_reflection_handle_.store(-1, std::memory_order_release);
+    batch_reflections_audible_ = false;
     shared_tail_have_ = false;
     shared_tail_source_ = -1;
     shared_tail_ir_gen_ = 0;
-    refl_round_seen_ = 0;
-    refl_round_closer_ = nullptr;
-    refl_apply_reader_ = -1;
 }
 
 void ResonancePlayer::ensure_shared_reflection_on_main(ResonanceServer* srv) {
@@ -1235,10 +1234,15 @@ void ResonancePlayer::ensure_shared_reflection_on_main(ResonanceServer* srv) {
         return;
     if (!internal_wants_wet_effects())
         return;
+    if (batch_driven_ && !_batch_wants_reflections())
+        return;
     IPLContext ctx = srv->get_context_handle();
     const int frame = srv->get_audio_frame_size();
-    if (shared_reflection_inited_ && shared_refl_context_ == ctx && shared_refl_frame_size_ == frame)
+    if (shared_reflection_state_.load(std::memory_order_acquire) != SharedReflectionState::kNone &&
+        shared_refl_context_ == ctx && shared_refl_frame_size_ == frame) {
+        shared_reflection_state_.store(SharedReflectionState::kLive, std::memory_order_release);
         return;
+    }
     resonance::ScopedSpawnPhase phase(&spawn_timing_, resonance::SpawnPhase::ReflectionEffect);
     cleanup_shared_reflection();
     if (!ctx || frame <= 0)
@@ -1253,28 +1257,31 @@ void ResonancePlayer::ensure_shared_reflection_on_main(ResonanceServer* srv) {
     }
     shared_refl_context_ = ctx;
     shared_refl_frame_size_ = frame;
-    shared_reflection_inited_ = true;
+    for (int c = 0; c < shared_refl_accum_.numChannels; ++c)
+        memset(shared_refl_accum_.data[c], 0, static_cast<size_t>(frame) * sizeof(float));
+    shared_reflection_state_.store(SharedReflectionState::kLive, std::memory_order_release);
     // The server destroys the context on shutdown and reinit; the effect must be released before that.
     srv->register_ipl_context_client(this, &ResonancePlayer::shared_reflection_context_cleanup);
 }
 
 bool ResonancePlayer::shared_reflection_is_parametric() const {
-    return shared_reflection_inited_ && shared_reflection_.is_parametric();
+    return _shared_reflection_live() && shared_reflection_.is_parametric();
 }
 
 bool ResonancePlayer::shared_reflection_tail_applyable(const ResonanceServer* srv) const {
-    if (!srv)
+    if (!srv || !_shared_reflection_live())
         return false;
-    return resonance::emitter_tail_applyable(shared_tail_have_, shared_tail_source_, source_handle, shared_tail_ir_gen_,
-                                             srv->get_source_ir_generation(source_handle));
+    const int32_t reflection_source = _reflection_source_handle();
+    return resonance::emitter_tail_applyable(shared_tail_have_, shared_tail_source_, reflection_source, shared_tail_ir_gen_,
+                                             srv->get_source_ir_generation(reflection_source));
 }
 
 int ResonancePlayer::shared_reflection_tail_samples() const {
-    return shared_reflection_inited_ ? shared_reflection_.get_tail_size_samples() : 0;
+    return _shared_reflection_live() ? shared_reflection_.get_tail_size_samples() : 0;
 }
 
 IPLAudioBuffer* ResonancePlayer::shared_reflection_direct_output() {
-    if (!shared_reflection_inited_)
+    if (!_shared_reflection_live())
         return nullptr;
     return shared_reflection_.get_direct_output_buffer();
 }
@@ -1320,7 +1327,7 @@ void ResonancePlayer::reflection_round_enter(ResonanceStreamPlayback* voice) {
 }
 
 void ResonancePlayer::reflection_round_add(ResonanceStreamPlayback* voice) {
-    if (!voice || !shared_reflection_inited_ || !shared_refl_accum_.data)
+    if (!voice || !_shared_reflection_live() || !shared_refl_accum_.data)
         return;
     if (!voice->params_current.enable_reverb)
         return;
@@ -1355,7 +1362,7 @@ bool ResonancePlayer::reflection_try_apply(ResonanceStreamPlayback* voice, bool&
     out_dbg_reverb = 0.0f;
     if (voice->params_current.virtualized)
         return false;
-    if (!shared_reflection_inited_ || source_handle < 0)
+    if (!_shared_reflection_live() || source_handle < 0)
         return false;
     if (!voice->params_current.enable_reverb && !refl_round_have_dry_)
         return false;
@@ -1368,7 +1375,8 @@ bool ResonancePlayer::reflection_try_apply(ResonanceStreamPlayback* voice, bool&
         return false;
     }
     IPLReflectionEffectParams params{};
-    const bool fetched = srv->fetch_reverb_params(source_handle, params, nullptr);
+    const int32_t reflection_source = _reflection_source_handle();
+    const bool fetched = srv->fetch_reverb_params(reflection_source, params, nullptr);
     if (!fetched) {
         if (!shared_reflection_tail_applyable(srv)) {
             refl_apply_reader_ = -1;
@@ -1418,8 +1426,8 @@ bool ResonancePlayer::reflection_try_apply(ResonanceStreamPlayback* voice, bool&
     if (fed) {
         shared_tail_params_ = params;
         shared_tail_have_ = true;
-        shared_tail_source_ = source_handle;
-        shared_tail_ir_gen_ = srv->get_source_ir_generation(source_handle);
+        shared_tail_source_ = reflection_source;
+        shared_tail_ir_gen_ = srv->get_source_ir_generation(reflection_source);
     }
     refl_apply_reader_ = -1;
     return fed;
@@ -1427,7 +1435,7 @@ bool ResonancePlayer::reflection_try_apply(ResonanceStreamPlayback* voice, bool&
 
 bool ResonancePlayer::reflection_try_drain_tail(ResonanceStreamPlayback* voice, bool& out_reverb_to_player) {
     out_reverb_to_player = false;
-    if (!voice || !shared_reflection_inited_ || source_handle < 0)
+    if (!voice || !_shared_reflection_live() || source_handle < 0)
         return false;
     ResonanceServer* srv = ResonanceServer::get_singleton();
     if (!srv || !srv->is_initialized())
@@ -1440,7 +1448,7 @@ bool ResonancePlayer::reflection_try_drain_tail(ResonanceStreamPlayback* voice, 
     refl_round_applied_ = true;
 
     IPLReflectionEffectParams params{};
-    if (!srv->fetch_reverb_params(source_handle, params, nullptr))
+    if (!srv->fetch_reverb_params(_reflection_source_handle(), params, nullptr))
         params = shared_tail_params_;
     // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
     const int refl_type = srv->get_source_reflection_type();
@@ -1478,7 +1486,21 @@ void ResonancePlayer::reflection_round_leave(ResonanceStreamPlayback* voice) {
         reflection_apply_outside_block(voice);
         refl_round_seen_ = 0;
         refl_round_closer_ = nullptr;
+        _note_reflection_round_silence(voice);
     }
+}
+
+// A player that stopped reflecting still gets an Apply with silent input each round, which plays the rest of the tail.
+void ResonancePlayer::_note_reflection_round_silence(const ResonanceStreamPlayback* voice) {
+    if (!batch_driven_ || !_shared_reflection_live() || refl_round_have_dry_ || voice->params_current.enable_reflections) {
+        refl_silent_rounds_ = 0;
+        return;
+    }
+    const int tail = std::max(shared_reflection_.get_tail_size_samples(), shared_reflection_.get_max_ir_samples());
+    if (++refl_silent_rounds_ < tail / shared_refl_frame_size_ + 2)
+        return;
+    refl_silent_rounds_ = 0;
+    shared_reflection_state_.store(SharedReflectionState::kDrained, std::memory_order_release);
 }
 
 void ResonancePlayer::reflection_apply_outside_block(ResonanceStreamPlayback* voice) {

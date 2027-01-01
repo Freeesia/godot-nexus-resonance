@@ -116,6 +116,7 @@ void ResonanceStreamPlayback::_cleanup_steam_audio() {
     for (PathingLane& lane : pathing_lanes_)
         lane.processor.cleanup();
     mixer_processor.cleanup();
+    release_late_send();
     wet_effects_initialized_ = false;
 
     if (context) {
@@ -179,6 +180,13 @@ void ResonanceStreamPlayback::_lazy_init_steam_audio(int ignored_rate) {
     temp_process_buffer_l.resize(frame_size_);
     temp_process_buffer_r.resize(frame_size_);
 
+    // Fyvem-Change: ring-length. A mix leaves less than one block in the input ring and less than one mix in the output
+    // rings before the next write, and the AudioServer mixes kGodotDefaultFrameSize frames at a time.
+    const size_t ring_capacity = 2u * static_cast<size_t>(std::max(frame_size_, resonance::kGodotDefaultFrameSize));
+    for (RingBuffer<float>* ring : {&input_ring_l, &input_ring_r, &output_ring_l, &output_ring_r, &output_ring_reverb_l,
+                                    &output_ring_reverb_r})
+        ring->resize(ring_capacity);
+
     const bool want_ambisonics = owner && owner->internal_wants_ambisonics_encode();
     direct_processor.initialize(context, current_sample_rate, frame_size_, order, want_ambisonics, direct_out_channels_);
 
@@ -216,19 +224,30 @@ void ResonanceStreamPlayback::_init_wet_effects(ResonanceServer* srv) {
     // Fyvem-Change: mixed-reflection-types. Per-source reflections use the per-source type.
     if (resonance::voice_needs_reverb_decoder(true, srv->get_source_reflection_type()))
         mixer_processor.initialize(context, current_sample_rate, frame_size_, order);
-    // Fyvem-Change: source-reflection-late-send. The per-source convolution IR is capped at convolution_ir_max_samples.
-    if (srv->get_source_reflection_type() == resonance::kReflectionConvolution) {
-        const int full = static_cast<int>(srv->get_realtime_simulation_duration() * static_cast<float>(current_sample_rate));
-        const int cap = srv->get_convolution_ir_max_samples();
-        const int delay = std::max(1, cap > 0 ? std::min(cap, full) : full);
-        late_send_l_.assign(static_cast<size_t>(delay), 0.0f);
-        late_send_r_.assign(static_cast<size_t>(delay), 0.0f);
-        late_send_out_l_.assign(static_cast<size_t>(frame_size_), 0.0f);
-        late_send_out_r_.assign(static_cast<size_t>(frame_size_), 0.0f);
-        late_send_pos_ = 0;
-        late_send_gain_ = 0.0f;
-    }
     wet_effects_initialized_ = true;
+}
+
+// Fyvem-Change: voice-buffers. Main thread, before the parameters that turn the late send on.
+void ResonanceStreamPlayback::ensure_late_send_on_main(const ResonanceServer* srv) {
+    if (!is_initialized || !late_send_l_.empty() || srv->get_source_reflection_type() != resonance::kReflectionConvolution)
+        return;
+    // The per-source convolution IR is capped at convolution_ir_max_samples.
+    const int full = static_cast<int>(srv->get_realtime_simulation_duration() * static_cast<float>(current_sample_rate));
+    const int cap = srv->get_convolution_ir_max_samples();
+    const int delay = std::max(1, cap > 0 ? std::min(cap, full) : full);
+    late_send_pos_ = 0;
+    late_send_gain_ = 0.0f;
+    late_send_out_l_.assign(static_cast<size_t>(frame_size_), 0.0f);
+    late_send_out_r_.assign(static_cast<size_t>(frame_size_), 0.0f);
+    late_send_r_.assign(static_cast<size_t>(delay), 0.0f);
+    late_send_l_.assign(static_cast<size_t>(delay), 0.0f);
+}
+
+// The mix must have left the late send, or not run.
+void ResonanceStreamPlayback::release_late_send() {
+    for (std::vector<float>* buffer : {&late_send_l_, &late_send_r_, &late_send_out_l_, &late_send_out_r_})
+        std::vector<float>().swap(*buffer);
+    late_send_gain_ = 0.0f;
 }
 
 void ResonanceStreamPlayback::_ensure_wet_effects_on_main(ResonanceServer* srv) {
@@ -878,11 +897,13 @@ int32_t ResonanceStreamPlayback::read_reverb_frames(AudioFrame* buffer, int32_t 
         reverb_ring_prev_valid_ = true;
         return frames;
     }
-    output_ring_reverb_l.read(temp_reverb_buffer_l.data(), to_read);
-    output_ring_reverb_r.read(temp_reverb_buffer_r.data(), to_read);
+    float left[resonance::kMaxAudioFrameSize];
+    float right[resonance::kMaxAudioFrameSize];
+    output_ring_reverb_l.read(left, to_read);
+    output_ring_reverb_r.read(right, to_read);
     for (int32_t i = 0; i < to_read; i++) {
-        buffer[i].left = temp_reverb_buffer_l[i];
-        buffer[i].right = temp_reverb_buffer_r[i];
+        buffer[i].left = left[i];
+        buffer[i].right = right[i];
     }
     // Taper the part the ring cannot fill; one envelope spans repeated underruns.
     if (to_read < frames) {
@@ -917,15 +938,15 @@ int32_t ResonanceStreamPlayback::read_reverb_frames(AudioFrame* buffer, int32_t 
             }
             reverb_ring_gap_fade_index_ += rem;
         }
-        reverb_ring_prev_l_ = temp_reverb_buffer_l[to_read - 1];
-        reverb_ring_prev_r_ = temp_reverb_buffer_r[to_read - 1];
+        reverb_ring_prev_l_ = left[to_read - 1];
+        reverb_ring_prev_r_ = right[to_read - 1];
         reverb_ring_prev_valid_ = true;
     } else {
         reverb_ring_gap_fade_armed_ = false;
         reverb_ring_gap_fade_index_ = 0;
         reverb_ring_gap_fade_total_ = 0;
-        reverb_ring_prev_l_ = temp_reverb_buffer_l[to_read - 1];
-        reverb_ring_prev_r_ = temp_reverb_buffer_r[to_read - 1];
+        reverb_ring_prev_l_ = left[to_read - 1];
+        reverb_ring_prev_r_ = right[to_read - 1];
         reverb_ring_prev_valid_ = true;
     }
     return frames;
@@ -1499,8 +1520,9 @@ int32_t ResonanceStreamPlayback::_mix(AudioFrame* buffer, float rate_scale, int3
         const int32_t owned_source = get_voice_source_handle();
         const bool may_convolve = resonance::voice_may_convolve_source(owned_source, current_source_handle);
         IPLReflectionEffectParams fetched_params{};
-        const bool fetch_ok = may_convolve && srv_guard->fetch_reverb_params(current_source_handle, fetched_params, nullptr);
         ResonancePlayer* owner = owner_player();
+        const int32_t reflection_source = owner ? owner->_reflection_source_handle() : current_source_handle;
+        const bool fetch_ok = may_convolve && srv_guard->fetch_reverb_params(reflection_source, fetched_params, nullptr);
         const bool tail_applyable = owner && owner->shared_reflection_tail_applyable(srv_guard);
         if (resonance::reflection_decoder_should_wait_for_first_params(input_started, params_current.enable_reverb,
                                                                        params_current.enable_reflections, may_convolve, fetch_ok,

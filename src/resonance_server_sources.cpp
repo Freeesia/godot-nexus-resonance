@@ -85,6 +85,16 @@ IPLSourceSettings ResonanceServer::_player_source_settings() {
 
 int32_t ResonanceServer::create_source_handle(Vector3 pos, float radius, const String& pathing_owner_path,
                                               int pathing_enabled_override, bool listener_reverb_slot) {
+    return _create_source_handle(pos, radius, pathing_owner_path, pathing_enabled_override, listener_reverb_slot, true);
+}
+
+int32_t ResonanceServer::create_source_handle_without_reflections(Vector3 pos, float radius, const String& pathing_owner_path,
+                                                                  int pathing_enabled_override) {
+    return _create_source_handle(pos, radius, pathing_owner_path, pathing_enabled_override, false, false);
+}
+
+int32_t ResonanceServer::_create_source_handle(Vector3 pos, float radius, const String& pathing_owner_path,
+                                               int pathing_enabled_override, bool listener_reverb_slot, bool with_reflections) {
     if (!_ctx() || !simulator)
         return -1;
     if (!listener_reverb_slot &&
@@ -93,9 +103,11 @@ int32_t ResonanceServer::create_source_handle(Vector3 pos, float radius, const S
                 ResonanceLog::error("ResonanceServer: max_simulation_sources exceeded (create_source_handle).");
             }))
         return -1;
-    IPLSource src = resource_pool_.take_source();
+    IPLSource src = with_reflections ? resource_pool_.take_source() : nullptr;
     if (!src) {
         IPLSourceSettings settings = _player_source_settings();
+        if (!with_reflections)
+            settings.flags = static_cast<IPLSimulationFlags>(IPL_SIMULATIONFLAGS_DIRECT | IPL_SIMULATIONFLAGS_PATHING);
         if (iplSourceCreate(simulator, &settings, &src) != IPL_STATUS_SUCCESS || !src) {
             ResonanceLog::error("ResonanceServer: iplSourceCreate failed (create_source_handle).");
             return -1;
@@ -116,6 +128,8 @@ int32_t ResonanceServer::create_source_handle(Vector3 pos, float radius, const S
     SourceUpdateParams initial = _default_new_source_params();
     initial.position = pos;
     initial.radius = radius;
+    if (!with_reflections)
+        initial.reflections_enabled_override = 0;
     source_table_.source_created(handle, initial, attach_pathing, [&] {
         if (handle >= kMaxCacheHandles)
             return;
