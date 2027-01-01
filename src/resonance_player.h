@@ -760,7 +760,9 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// for it (reflection_decoder_should_wait_for_first_params), and one that already plays must not pause.
     bool batch_reflections_audible_ = false;
     static constexpr double kPathingFadeSec = 0.5;
-    bool batch_gain_ready_ = false;
+    /// The caller's volume for internal_get_batch_direct_gain, apart from cached_effective_volume_linear_, which carries the
+    /// distance attenuation while the voices play without a source. 0 while not playing or before the source exists.
+    float batch_gain_volume_ = 0.0f;
     ResonanceServer::SourceUpdateParams batch_last_update_{};
     /// Clears the player's slot in ResonanceServer.set_batch_players when the player is freed.
     struct BatchSlot {

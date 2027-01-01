@@ -83,7 +83,7 @@ Vector3 ResonancePlayer::_source_position() const {
 
 void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3D& p_pose, float p_volume_linear, double p_delta) {
     batch_pose_ = p_pose;
-    batch_gain_ready_ = false;
+    batch_gain_volume_ = 0.0f;
     batch_roof_path_.ease_to(batch_roof_target_, p_delta);
     cached_effective_volume_linear_.store(std::max(p_volume_linear, 0.0f), std::memory_order_relaxed);
     if (!player_config.is_valid()) {
@@ -158,7 +158,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             if (batch_source_reflections_ >= 0)
                 config_cache_.reflections_enabled = batch_source_reflections_;
             _batch_ease_transmission(srv, p_delta);
-            batch_gain_ready_ = true;
+            batch_gain_volume_ = cached_effective_volume_linear_.load(std::memory_order_relaxed);
             if (source_handle != batch_source_handle_ || batch_voices_ != batch_bound_voices_) {
                 _ensure_voice_sources(srv);
                 _setup_attenuation(srv);
@@ -186,7 +186,6 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
 // Parameters without a source make it play its input as it is; the node volume carries the distance attenuation.
 void ResonancePlayer::_batch_play_without_source(ResonanceServer* srv) {
     batch_plays_without_source_ = true;
-    batch_gain_ready_ = false;
     _ensure_config_valid();
     Vector3 listener_pos;
     IPLCoordinateSpace3 listener_orient;
@@ -271,7 +270,7 @@ void ResonancePlayer::_batch_send_source_update(ResonanceServer* srv, const Reso
 // The direct gain terms of _batch_apply_playback_params, without its LOD gate and smoothing. Before the first occlusion
 // result the source counts as unoccluded (the occlusion cache default).
 float ResonancePlayer::internal_get_batch_direct_gain(ResonanceServer* srv) {
-    if (!batch_gain_ready_)
+    if (batch_gain_volume_ == 0.0f)
         return 0.0f;
     Vector3 listener_pos;
     IPLCoordinateSpace3 listener_orient;
@@ -291,7 +290,7 @@ float ResonancePlayer::internal_get_batch_direct_gain(ResonanceServer* srv) {
     float tx_high = 0.0f;
     _apply_eased_transmission(tx_low, tx_mid, tx_high);
     _apply_roof_path(srv, attenuation, occ_data, tx_low, tx_mid, tx_high);
-    return cached_effective_volume_linear_.load(std::memory_order_relaxed) * attenuation * (occ + (1.0f - occ) * tx_mid);
+    return batch_gain_volume_ * attenuation * (occ + (1.0f - occ) * tx_mid);
 }
 
 bool ResonancePlayer::_batch_wants_reflections() const {
