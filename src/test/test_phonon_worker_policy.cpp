@@ -10,16 +10,12 @@ TEST_CASE("phonon worker tick skips when no maintenance or simulation demand", "
     REQUIRE_FALSE(phonon_worker_tick_has_work(in));
 }
 
-TEST_CASE("phonon worker tick runs for pending lifecycle or updates", "[phonon_worker][policy]") {
+TEST_CASE("phonon worker tick runs for a pending lifecycle or scene change", "[phonon_worker][policy]") {
     PhononWorkerTickInputs in{};
     in.pending_lifecycle = true;
     REQUIRE(phonon_worker_tick_has_work(in));
 
     in.pending_lifecycle = false;
-    in.pending_source_updates = true;
-    REQUIRE(phonon_worker_tick_has_work(in));
-
-    in.pending_source_updates = false;
     in.scene_dirty = true;
     REQUIRE(phonon_worker_tick_has_work(in));
 

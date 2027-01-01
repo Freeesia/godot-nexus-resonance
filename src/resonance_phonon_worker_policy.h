@@ -7,7 +7,6 @@ namespace resonance {
 
 struct PhononWorkerTickInputs {
     bool pending_lifecycle = false;
-    bool pending_source_updates = false;
     bool scene_dirty = false;
     bool pending_dynamic_transforms = false;
     bool pending_static_packs = false;
@@ -22,7 +21,7 @@ struct PhononWorkerTickInputs {
     bool any_pathing_outputs = false;
 };
 
-/// After lifecycle drain or SetInputs flush, force one direct pass when sources need direct output.
+/// After a lifecycle drain, force one direct pass when sources need direct output.
 inline bool phonon_worker_run_direct_after_input_drain(bool input_drain_had_work, bool run_direct_scheduled,
                                                        bool any_direct_outputs) {
     if (!any_direct_outputs)
@@ -38,9 +37,11 @@ inline bool phonon_worker_run_direct_after_scene_graph_commit(bool scene_graph_c
     return run_direct_scheduled || scene_graph_committed;
 }
 
-inline bool phonon_worker_run_direct_for_tick(bool run_direct_scheduled, bool lifecycle_or_batched_updates_pending,
+/// Queued source updates do not count: at a high frame rate the pass they start makes the next updates queue again, and
+/// the worker never stops. They wait for the next scheduled pass (Fyvem-Change: direct-pass-interval).
+inline bool phonon_worker_run_direct_for_tick(bool run_direct_scheduled, bool lifecycle_pending,
                                               bool direct_after_inline_inputs_pending) {
-    return run_direct_scheduled || lifecycle_or_batched_updates_pending || direct_after_inline_inputs_pending;
+    return run_direct_scheduled || lifecycle_pending || direct_after_inline_inputs_pending;
 }
 
 /// Inline-input pending is stale when no source needs Direct; clear to avoid perpetual tick/worker wakes.
@@ -50,7 +51,7 @@ inline bool phonon_worker_should_clear_stale_direct_after_inline_inputs(bool dir
 }
 
 inline bool phonon_worker_has_pending_inputs(const PhononWorkerTickInputs& in) {
-    return in.pending_lifecycle || in.pending_source_updates || in.scene_dirty || in.pending_dynamic_transforms ||
+    return in.pending_lifecycle || in.scene_dirty || in.pending_dynamic_transforms ||
            in.pending_static_packs || in.pending_probe_batches ||
            in.pending_scene_meshes;
 }

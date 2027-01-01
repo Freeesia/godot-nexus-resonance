@@ -154,7 +154,7 @@ TEST_CASE("queued updates keep only the latest per source", "[source_simulation_
     std::vector<Table::QueuedUpdate> batch = table.take_updates();
 
     REQUIRE(batch.size() == 2);
-    REQUIRE_FALSE(table.has_queued_updates());
+    REQUIRE(table.take_updates().empty());
     for (const Table::QueuedUpdate& update : batch)
         REQUIRE(update.params.value == update.handle + (update.handle == 1 ? 1 : 0));
 }
@@ -187,7 +187,7 @@ TEST_CASE("destroying a source drops its queued update and any taken one", "[sou
     table.source_destroyed(2, &source);
     table.requeue_not_superseded(taken);
 
-    REQUIRE_FALSE(table.has_queued_updates());
+    REQUIRE(table.take_updates().empty());
 }
 
 TEST_CASE("an unchanged update is skipped until its snapshot is invalidated", "[source_simulation_table]") {
@@ -399,7 +399,7 @@ TEST_CASE("shutdown leaves no queued work and no pending reflections", "[source_
     table.clear_attach_pending();
     table.clear_snapshots(kFull);
 
-    REQUIRE_FALSE(table.has_queued_updates());
+    REQUIRE(table.take_updates().empty());
     REQUIRE_FALSE(table.has_pending_lifecycle());
     REQUIRE_FALSE(table.is_reflections_pending(0));
     REQUIRE_FALSE(table.is_reflections_pending(1));

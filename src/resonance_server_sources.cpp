@@ -245,8 +245,7 @@ void ResonanceServer::enqueue_source_update(int32_t handle, const SourceUpdatePa
     source_table_.enqueue_update(handle, params);
 }
 
-int ResonanceServer::_apply_source_update_batch(resonance::SimulationAccess access, const std::vector<SourceTable::QueuedUpdate>& batch) {
-    int applied = 0;
+void ResonanceServer::_apply_source_update_batch(resonance::SimulationAccess access, const std::vector<SourceTable::QueuedUpdate>& batch) {
     for (const SourceTable::QueuedUpdate& update : batch) {
         if (source_table_.replace_pending_add_initial(update.handle, update.params))
             continue;
@@ -255,21 +254,16 @@ int ResonanceServer::_apply_source_update_batch(resonance::SimulationAccess acce
         IPLSource src = source_manager.get_source(update.handle);
         if (!src)
             continue;
-        if (_update_source_internal(access, src, update.handle, update.params))
-            applied++;
+        _update_source_internal(access, src, update.handle, update.params);
         iplSourceRelease(&src);
     }
-    return applied;
 }
 
-bool ResonanceServer::_flush_pending_source_updates_assume_locked(resonance::SimulationAccess access) {
+void ResonanceServer::_flush_pending_source_updates_assume_locked(resonance::SimulationAccess access) {
     const std::vector<SourceTable::QueuedUpdate> batch = source_table_.take_updates();
-    if (batch.empty())
-        return false;
-    const bool applied = _apply_source_update_batch(access, batch) > 0;
+    _apply_source_update_batch(access, batch);
     if (access.direct_only())
         source_table_.requeue_not_superseded(batch);
-    return applied;
 }
 
 void ResonanceServer::flush_pending_source_updates() {

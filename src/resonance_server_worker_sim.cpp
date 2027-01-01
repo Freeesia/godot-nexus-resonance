@@ -150,10 +150,6 @@ bool ResonanceServer::_has_pending_source_lifecycle() {
     return source_table_.has_pending_lifecycle();
 }
 
-bool ResonanceServer::_has_pending_source_updates() {
-    return source_table_.has_queued_updates();
-}
-
 bool ResonanceServer::_has_pending_dynamic_instanced_transforms() {
     std::lock_guard<std::mutex> lock(dynamic_instanced_transform_queue_mutex_);
     return !dynamic_instanced_transform_queue_.empty();
@@ -163,7 +159,6 @@ bool ResonanceServer::_phonon_worker_tick_has_work(bool run_direct_scheduled, bo
                                                    const std::vector<int32_t>& handles) {
     resonance::PhononWorkerTickInputs in{};
     in.pending_lifecycle = _has_pending_source_lifecycle();
-    in.pending_source_updates = _has_pending_source_updates();
     in.scene_dirty = scene_dirty.load(std::memory_order_acquire);
     in.pending_dynamic_transforms = _has_pending_dynamic_instanced_transforms();
     in.pending_static_packs = _has_pending_static_pack_changes();
@@ -367,7 +362,7 @@ ResonanceServer::ReflectionsPassRequest ResonanceServer::_run_direct_pass(resona
         _apply_pending_probe_batch_changes_assume_locked(access);
         input_drain_had_work = _drain_pending_source_lifecycle_assume_locked(access, &us_lifecycle_commit);
     }
-    input_drain_had_work = _flush_pending_source_updates_assume_locked(access) || input_drain_had_work;
+    _flush_pending_source_updates_assume_locked(access);
     if (full) {
         apply_queued_scene_mesh_changes_assume_locked();
         const auto td0 = std::chrono::steady_clock::now();

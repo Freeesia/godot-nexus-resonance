@@ -295,11 +295,6 @@ class SourceSimulationTable {
         queued_updates_[handle] = params;
     }
 
-    bool has_queued_updates() const {
-        std::lock_guard<std::mutex> lock(update_mutex_);
-        return !queued_updates_.empty();
-    }
-
     std::vector<QueuedUpdate> take_updates() {
         std::vector<QueuedUpdate> batch;
         std::lock_guard<std::mutex> lock(update_mutex_);
@@ -465,7 +460,7 @@ class SourceSimulationTable {
     std::array<std::atomic<uint8_t>, N> owner_inputs_{};
     std::atomic<uint32_t> lifecycle_epoch_{1};
 
-    mutable std::mutex update_mutex_;
+    std::mutex update_mutex_;
     std::unordered_map<int32_t, Params> queued_updates_;
     std::array<uint32_t, N> handle_generation_{};
 
