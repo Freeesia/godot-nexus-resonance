@@ -587,6 +587,7 @@ PlaybackParameters ResonancePlayer::_build_playback_params(const Vector3& listen
     new_params.source_position = effective_source_pos;
     bool eff_use_binaural = (c.direct_binaural_override == -1) ? srv->use_direct_binaural() : (c.direct_binaural_override == 1);
     new_params.use_binaural = eff_use_binaural;
+    new_params.level_panning = srv->use_direct_binaural();
     new_params.apply_air_absorption = c.air_absorption_enabled;
     new_params.air_absorption[0] = air_abs.x;
     new_params.air_absorption[1] = air_abs.y;

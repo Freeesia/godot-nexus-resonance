@@ -226,6 +226,7 @@ void ResonanceStreamPlayback::_init_wet_effects(ResonanceServer* srv) {
         late_send_out_r_.assign(static_cast<size_t>(frame_size_), 0.0f);
         late_send_pos_ = 0;
         late_send_gain_ = 0.0f;
+        late_send_share_ = -1.0f;
     }
     wet_effects_initialized_ = true;
 }
@@ -352,15 +353,19 @@ void ResonanceStreamPlayback::_write_output_block(const float* left, const float
         }
         return;
     }
-    if (params_current.late_reverb_send) {
-        _write_late_reverb_send(left, right);
+    // Fyvem-Change: reflection-fade. Mix the late and the plain send over a few blocks when the source gains or loses its own reflections.
+    const float target = params_current.late_reverb_send ? 1.0f : 0.0f;
+    const float start = late_send_share_ < 0.0f ? target : late_send_share_;
+    late_send_share_ = start + std::clamp(target - start, -1.0f / resonance::kSpatialCrossfadeBlocks, 1.0f / resonance::kSpatialCrossfadeBlocks);
+    if (start > 0.0f || late_send_share_ > 0.0f) {
+        _write_late_reverb_send(left, right, start);
+        if (late_send_share_ == 0.0f) {
+            // Left the late send: the delayed samples are old by the time the source returns.
+            std::fill(late_send_l_.begin(), late_send_l_.end(), 0.0f);
+            std::fill(late_send_r_.begin(), late_send_r_.end(), 0.0f);
+            late_send_gain_ = 0.0f;
+        }
         return;
-    }
-    if (late_send_gain_ != 0.0f) {
-        // Left the late send: the delayed samples are old by the time the source returns.
-        std::fill(late_send_l_.begin(), late_send_l_.end(), 0.0f);
-        std::fill(late_send_r_.begin(), late_send_r_.end(), 0.0f);
-        late_send_gain_ = 0.0f;
     }
     output_ring_reverb_l.write(left, frame_size_);
     output_ring_reverb_r.write(right, frame_size_);
@@ -368,7 +373,7 @@ void ResonanceStreamPlayback::_write_output_block(const float* left, const float
 
 // Fyvem-Change: source-reflection-late-send. An exponential decay with reverb time T keeps exp(-13.8 t / T) of its energy
 // after t, so the send delayed by the IR length t has the amplitude exp(-6.9 t / T), on the listener reverb's mid band.
-void ResonanceStreamPlayback::_write_late_reverb_send(const float* left, const float* right) {
+void ResonanceStreamPlayback::_write_late_reverb_send(const float* left, const float* right, float start_share) {
     const int delay = static_cast<int>(late_send_l_.size());
     if (delay == 0 || static_cast<int>(late_send_out_l_.size()) < frame_size_)
         return;
@@ -383,8 +388,9 @@ void ResonanceStreamPlayback::_write_late_reverb_send(const float* left, const f
     }
     for (int i = 0; i < frame_size_; ++i) {
         const float g = late_send_gain_ + (target - late_send_gain_) * static_cast<float>(i + 1) / static_cast<float>(frame_size_);
-        late_send_out_l_[static_cast<size_t>(i)] = late_send_l_[static_cast<size_t>(late_send_pos_)] * g;
-        late_send_out_r_[static_cast<size_t>(i)] = late_send_r_[static_cast<size_t>(late_send_pos_)] * g;
+        const float w = start_share + (late_send_share_ - start_share) * static_cast<float>(i + 1) / static_cast<float>(frame_size_);
+        late_send_out_l_[static_cast<size_t>(i)] = w * late_send_l_[static_cast<size_t>(late_send_pos_)] * g + (1.0f - w) * left[i];
+        late_send_out_r_[static_cast<size_t>(i)] = w * late_send_r_[static_cast<size_t>(late_send_pos_)] * g + (1.0f - w) * right[i];
         late_send_l_[static_cast<size_t>(late_send_pos_)] = left[i];
         late_send_r_[static_cast<size_t>(late_send_pos_)] = right[i];
         late_send_pos_ = late_send_pos_ + 1 == delay ? 0 : late_send_pos_ + 1;
@@ -406,7 +412,10 @@ void ResonanceStreamPlayback::_apply_reflections_wet(ResonanceServer* srv, bool&
         return;
     }
     // Pathing alone keeps enable_reverb on; without this the last reflection IR keeps convolving.
-    if (!params_current.enable_reflections) {
+    // Fyvem-Change: reflection-fade. The block that turns them off still feeds the source, ramped to 0.
+    const bool fade_out = !params_current.enable_reflections && reflections_fed_;
+    reflections_fed_ = params_current.enable_reflections;
+    if (!params_current.enable_reflections && !fade_out) {
         resonance::reflections_wet_reset_prev_levels_on_disable(prev_conv_reflections_mix_level_,
                                                                 prev_parametric_reflections_mix_level_);
         return;
@@ -419,7 +428,7 @@ void ResonanceStreamPlayback::_apply_reflections_wet(ResonanceServer* srv, bool&
     if (!owner)
         return;
     // Dry from every voice sums here. The last voice of this callback Applies once.
-    owner->reflection_round_add(this);
+    owner->reflection_round_add(this, fade_out);
     owner->reflection_try_apply(this, out_reverb_to_player, out_dbg_reverb);
 }
 
@@ -427,7 +436,8 @@ void ResonanceStreamPlayback::_apply_reflections_wet(ResonanceServer* srv, bool&
 // visible source played the direct sound twice (the direct effect and the pathing). The direct effect carries the visible
 // share (params_current.occlusion, 1 = line of sight) and pathing carries the rest.
 float ResonanceStreamPlayback::_pathing_level() const {
-    return params_current.pathing_mix_level * (1.0f - std::clamp(params_current.occlusion, 0.0f, 1.0f));
+    const float level = params_current.pathing_mix_level * (1.0f - std::clamp(params_current.occlusion, 0.0f, 1.0f));
+    return level < resonance::kPathingSilentLevel ? 0.0f : level;
 }
 
 float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs) {
@@ -441,20 +451,38 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
     // Fyvem-Change: pathing-batch-select. A pathing source keeps its lane; a new one takes a lane that went silent.
     pathing_sources_slot_.consume();
     const PathingSources& sources = pathing_sources_slot_.front();
-    const int32_t wanted[2] = {sources.handle, sources.incoming};
-    const float wanted_gain[2] = {sources.incoming >= 0 ? 1.0f - sources.weight : 1.0f, sources.weight};
+    int32_t wanted[2] = {sources.handle, sources.incoming};
+    float wanted_gain[2] = {sources.incoming >= 0 ? 1.0f - sources.weight : 1.0f, sources.weight};
+    // Fyvem-Change: spatial-crossfade. While a voice switches between HRTF and panning, the second lane plays the same source the
+    // other way. A new probe batch waits for that lane, and a switch waits for the end of a batch crossfade.
+    const float target = params_current.apply_hrtf_to_pathing ? 1.0f : 0.0f;
+    float& weight = pathing_binaural_weight_;
+    if (weight < 0.0f) {
+        weight = target;
+        pathing_lanes_[0].binaural = params_current.apply_hrtf_to_pathing;
+    } else if (sources.incoming < 0 || (weight > 0.0f && weight < 1.0f)) {
+        weight += std::clamp(target - weight, -1.0f / resonance::kSpatialCrossfadeBlocks, 1.0f / resonance::kSpatialCrossfadeBlocks);
+    }
+    bool wanted_binaural[2] = {weight > 0.0f, weight > 0.0f};
+    if (weight > 0.0f && weight < 1.0f) {
+        wanted[1] = wanted[0];
+        wanted_binaural[1] = false;
+        wanted_gain[0] = weight;
+        wanted_gain[1] = 1.0f - weight;
+    }
     float gains[2] = {0.0f, 0.0f};
     bool taken[2] = {false, false};
-    for (int w = 0; w < 2 && wanted[w] >= (w == 0 ? -1 : 0); w++) {
+    for (int w = 0; w < 2 && (w == 0 || wanted[w] >= 0 || wanted_binaural[0] != wanted_binaural[1]); w++) {
         int lane = -1;
         for (int l = 0; l < 2 && lane < 0; l++) {
-            if (!taken[l] && pathing_lanes_[static_cast<size_t>(l)].handle == wanted[w])
+            const PathingLane& held = pathing_lanes_[static_cast<size_t>(l)];
+            if (!taken[l] && held.handle == wanted[w] && held.binaural == wanted_binaural[w])
                 lane = l;
         }
         for (int l = 0; l < 2 && lane < 0; l++) {
             if (!taken[l] && pathing_lanes_[static_cast<size_t>(l)].gain == 0.0f) {
                 lane = l;
-                pathing_lanes_[static_cast<size_t>(l)].reset(wanted[w]);
+                pathing_lanes_[static_cast<size_t>(l)].reset(wanted[w], wanted_binaural[w]);
             }
         }
         if (lane < 0)
@@ -480,6 +508,14 @@ float ResonanceStreamPlayback::_apply_pathing_wet(ResonanceServer* srv, const IP
 
 bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IPLCoordinateSpace3& listener_cs, PathingLane& lane,
                                                   float gain, float& out_dbg) {
+    // Fyvem-Change: pathing-skip-silent. The input ramp ends at 0, so once the effect's own tail is out the block is silent.
+    if (prev_pathing_mix_level_ * lane.gain == 0.0f && _pathing_level() * gain == 0.0f) {
+        if (lane.silent_blocks > resonance::kPathingSilentTailBlocks)
+            return true;
+        lane.silent_blocks++;
+    } else {
+        lane.silent_blocks = 0;
+    }
     FetchedPathingParams fetched{};
     const bool fetch_ok = srv->fetch_pathing_params(lane.handle >= 0 ? lane.handle : current_source_handle, fetched);
     const bool pathing_current = srv->are_pathing_results_current();
@@ -504,7 +540,8 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
     }
 
     path_params.listener = listener_cs;
-    if (params_current.apply_hrtf_to_pathing) {
+    const bool level_panning = !lane.binaural && srv->use_pathing_binaural();
+    if (lane.binaural) {
         path_params.hrtf = srv->get_hrtf_handle();
         path_params.binaural = IPL_TRUE;
     } else {
@@ -534,8 +571,12 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
         memset(sa_path_out_buffer.data[0], 0, frame_size_ * sizeof(float));
     if (sa_path_out_buffer.data[1])
         memset(sa_path_out_buffer.data[1], 0, frame_size_ * sizeof(float));
-    lane.processor.process(sa_in_buffer, path_params, sa_path_out_buffer, prev_pathing_mix_level_ * lane.gain,
-                           _pathing_level() * gain);
+    if (level_panning) {
+        lane.level.process(sa_in_buffer, path_params, sa_path_out_buffer, _pathing_level() * gain, frame_size_, current_sample_rate);
+    } else {
+        lane.processor.process(sa_in_buffer, path_params, sa_path_out_buffer, prev_pathing_mix_level_ * lane.gain,
+                               _pathing_level() * gain);
+    }
 
     if (signal_meters_enabled(srv)) {
         float path_sum_sq = 0.0f;
@@ -558,9 +599,12 @@ bool ResonanceStreamPlayback::_apply_pathing_lane(ResonanceServer* srv, const IP
     return true;
 }
 
-void ResonanceStreamPlayback::PathingLane::reset(int32_t p_handle) {
+void ResonanceStreamPlayback::PathingLane::reset(int32_t p_handle, bool p_binaural) {
     processor.reset_effect();
+    level = {};
     handle = p_handle;
+    binaural = p_binaural;
+    silent_blocks = 0;
     gain = 0.0f;
     tail_have_params = false;
     tail_param_epoch = 0;
@@ -658,7 +702,7 @@ void ResonanceStreamPlayback::_process_steam_audio_block() {
             params_current.use_ambisonics_encode, sa_in_buffer, sa_direct_out_buffer, params_current.attenuation,
             params_current.occlusion, params_current.transmission, params_current.air_absorption.data(),
             params_current.apply_air_absorption, params_current.directivity_value, params_current.apply_directivity,
-            params_current.enable_direct, params_current.use_binaural, params_current.direct_effect_transmission_type,
+            params_current.enable_direct, params_current.use_binaural, params_current.level_panning, params_current.direct_effect_transmission_type,
             params_current.direct_effect_hrtf_bilinear, params_current.spatial_blend, listener_cs,
             ResonanceUtils::to_ipl_vector3(params_current.source_position));
         // Fyvem-Change: speech-directivity. Direct gains on the direct output only; fixed indirect gains on the input

@@ -43,6 +43,7 @@
 #include "resonance_os_thread_id.h"
 #include "resonance_owner_link.h"
 #include "resonance_processor_direct.h"
+#include "resonance_pathing_level_panning.h"
 #include "resonance_processor_path.h"
 #include "resonance_processor_reflection.h"
 #include "resonance_ring_buffer.h"
@@ -78,6 +79,9 @@ struct PlaybackParameters {
 
     Vector3 source_position = Vector3(0, 0, 0); // World space
     bool use_binaural = true;
+    /// Fyvem-Change: spatial-crossfade. Without use_binaural, pan by level only: the output is headphones and this voice opted out of HRTF.
+    /// Also set with use_binaural, so the crossfade back to HRTF starts from the same panning.
+    bool level_panning = false;
     float spatial_blend = 1.0f;         // 0 = unspatialized, 1 = fully spatialized
     bool use_ambisonics_encode = false; // Encode the point source to Ambisonics before binaural
 
@@ -195,17 +199,22 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     /// pathing-batch-select); without set_pathing_probe_batch only lane 0 plays.
     struct PathingLane {
         ResonancePathProcessor processor;
+        PathingLevelPanning level;
         /// PathingSources::handle or ::incoming; -1 = the voice's own source.
         int32_t handle = -1;
+        /// Fyvem-Change: spatial-crossfade.
+        bool binaural = false;
         /// Gain of the last block; 0 lets the lane take another source.
         float gain = 0.0f;
+        /// Fyvem-Change: pathing-skip-silent. Blocks in a row with no input.
+        int silent_blocks = 0;
         /// Last path params, reused while live params are stale; their SH coeffs point into tail_sh_coeffs.
         IPLPathEffectParams tail_params{};
         bool tail_have_params = false;
         uint32_t tail_param_epoch = 0;
         /// Own copy of the SH coeffs (order 3 at most): the server may swap its caches while the tail still plays.
         std::array<float, 16> tail_sh_coeffs{};
-        void reset(int32_t p_handle);
+        void reset(int32_t p_handle, bool p_binaural);
     };
     std::array<PathingLane, 2> pathing_lanes_;
     ResonanceMixerProcessor mixer_processor;
@@ -228,6 +237,8 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     std::vector<float> late_send_out_r_;
     int late_send_pos_ = 0;
     float late_send_gain_ = 0.0f;
+    /// Fyvem-Change: reflection-fade. Share of the late send at the end of the last block; -1 before the first block.
+    float late_send_share_ = -1.0f;
 
     // One IPL frame per channel: frame_size_ samples, at most kMaxAudioFrameSize.
     std::vector<float> temp_process_buffer_l;
@@ -269,8 +280,12 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     // Previous gains for per-block ramps; 0 ramps up from silence.
     float prev_direct_weight = 0.0f;
     float prev_conv_reflections_mix_level_ = 0.0f;
+    /// Fyvem-Change: reflection-fade. The last block fed the per-source reflections.
+    bool reflections_fed_ = false;
     float prev_parametric_reflections_mix_level_ = 0.0f; // Parametric and hybrid
     float prev_pathing_mix_level_ = 0.0f;
+    /// Fyvem-Change: spatial-crossfade. Share of the binaural lane at the end of the last block; -1 before the first block.
+    float pathing_binaural_weight_ = -1.0f;
 
     int no_reverb_warn_count = 0;
 
@@ -366,7 +381,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     void _retain_source_for_main(int32_t handle);
     void _release_retained_source();
     void _write_output_block(const float* left, const float* right);
-    void _write_late_reverb_send(const float* left, const float* right);
+    void _write_late_reverb_send(const float* left, const float* right, float start_share);
     void _add_reverb_to_output(IPLAudioBuffer* reverb_buf, float refl_mix,
                                const IPLCoordinateSpace3& listener_coords, bool apply_reverb_binaural);
     void _write_output_rings_folded(); // Folds sa_final_mix_buffer down to stereo; clobbers temp_process_buffer_*
@@ -768,7 +783,8 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void cleanup_shared_reflection();
     static void shared_reflection_context_cleanup(void* userdata);
     void reflection_round_enter(ResonanceStreamPlayback* voice);
-    void reflection_round_add(ResonanceStreamPlayback* voice);
+    /// \param fade_out Ramp this block to 0: the source's reflections were just turned off.
+    void reflection_round_add(ResonanceStreamPlayback* voice, bool fade_out);
     void reflection_round_leave(ResonanceStreamPlayback* voice);
     void reflection_apply_outside_block(ResonanceStreamPlayback* voice);
     bool reflection_try_apply(ResonanceStreamPlayback* voice, bool& out_reverb_to_player, float& out_dbg_reverb);
