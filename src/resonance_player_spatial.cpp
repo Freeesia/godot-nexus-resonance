@@ -886,5 +886,8 @@ void ResonancePlayer::_deferred_push_playback_parameters() {
     _ensure_voice_sources(srv);
     if (!srv->is_simulating() || source_handle < 0)
         return;
+    // Fyvem-Change: transmission-ease. The last batch tick can be older than the first direct result.
+    if (batch_driven_)
+        _batch_ease_transmission(srv, 0.0);
     _push_playback_parameters_from_simulation(srv, nullptr, 0.0);
 }
