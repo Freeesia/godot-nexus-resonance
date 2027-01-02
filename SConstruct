@@ -252,6 +252,7 @@ if build_tests:
         build_dir + "test/test_source_update_policy.cpp",
         build_dir + "test/test_spawn_timing.cpp",
         build_dir + "test/test_resource_pool.cpp",
+        build_dir + "test/test_static_pack_builder.cpp",
         build_dir + "test/test_reflection_effect_recipe.cpp",
         build_dir + "test/test_convolution_bus_policy.cpp",
         build_dir + "test/test_attenuation_callback_policy.cpp",

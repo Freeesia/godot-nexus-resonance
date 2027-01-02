@@ -340,6 +340,94 @@ bool ResonanceSceneManager::load_scene_data(IPLContext ctx, IPLScene* out_scene,
     return true;
 }
 
+BuiltSubScene::~BuiltSubScene() {
+    if (mesh_) {
+        iplStaticMeshRemove(mesh_, scene_);
+        iplStaticMeshRelease(&mesh_);
+    }
+    if (scene_)
+        iplSceneRelease(&scene_);
+}
+
+static IPLSerializedObject open_geometry_asset(IPLContext ctx, const Ref<ResonanceGeometryAsset>& asset) {
+    IPLSerializedObjectSettings serialSettings{};
+    serialSettings.data = const_cast<IPLbyte*>(reinterpret_cast<const IPLbyte*>(asset->get_data_ptr()));
+    serialSettings.size = static_cast<IPLsize>(asset->get_size());
+    IPLSerializedObject serialObj = nullptr;
+    if (iplSerializedObjectCreate(ctx, &serialSettings, &serialObj) != IPL_STATUS_SUCCESS)
+        ResonanceLog::error("ResonanceSceneManager: iplSerializedObjectCreate failed (static scene asset).");
+    return serialObj;
+}
+
+std::optional<BuiltSubScene> ResonanceSceneManager::build_sub_scene(IPLContext ctx, const Ref<ResonanceGeometryAsset>& asset,
+                                                                    IPLSceneType scene_type, IPLEmbreeDevice embree,
+                                                                    IPLRadeonRaysDevice radeon) {
+    IPLSerializedObject serialObj = open_geometry_asset(ctx, asset);
+    if (!serialObj)
+        return std::nullopt;
+    IPLSceneSettings subSceneSettings{};
+    subSceneSettings.type = scene_type;
+    subSceneSettings.embreeDevice = embree;
+    subSceneSettings.radeonRaysDevice = radeon;
+    IPLScene sub_scene = nullptr;
+    if (iplSceneCreate(ctx, &subSceneSettings, &sub_scene) != IPL_STATUS_SUCCESS) {
+        ResonanceLog::error("ResonanceSceneManager: iplSceneCreate failed (build_sub_scene).");
+        iplSerializedObjectRelease(&serialObj);
+        return std::nullopt;
+    }
+    IPLStaticMesh mesh = nullptr;
+    const IPLerror load_err = iplStaticMeshLoad(sub_scene, serialObj, nullptr, nullptr, &mesh);
+    iplSerializedObjectRelease(&serialObj);
+    if (load_err != IPL_STATUS_SUCCESS) {
+        ResonanceLog::error("ResonanceSceneManager: iplStaticMeshLoad failed (build_sub_scene).");
+        iplSceneRelease(&sub_scene);
+        return std::nullopt;
+    }
+    iplStaticMeshAdd(mesh, sub_scene);
+    iplSceneCommit(sub_scene);
+    return BuiltSubScene(sub_scene, mesh);
+}
+
+void ResonanceSceneManager::note_static_scene_added(const Ref<ResonanceGeometryAsset>& asset, RayTraceDebugContext* debug_ctx,
+                                                    bool wants_debug_viz, RuntimeSceneState& state, const Transform3D& transform) {
+    const int tri = asset->get_triangle_count();
+    state.tri_count += tri;
+    if (tri > 0 && state.global_triangle_count)
+        state.global_triangle_count->fetch_add(tri, std::memory_order_release);
+    if (state.scene_dirty)
+        state.scene_dirty->store(true);
+    if (wants_debug_viz && debug_ctx) {
+        int dbg_id = register_asset_debug_geometry(asset, debug_ctx, transform);
+        if (dbg_id >= 0)
+            state.debug_ids.push_back(dbg_id);
+    }
+}
+
+void ResonanceSceneManager::attach_sub_scene(IPLScene scene, BuiltSubScene built, const Ref<ResonanceGeometryAsset>& asset,
+                                             RayTraceDebugContext* debug_ctx, bool wants_debug_viz, RuntimeSceneState& state,
+                                             const Transform3D& transform) {
+    const auto [sub_scene, mesh] = built.release();
+    IPLInstancedMeshSettings instSettings{};
+    instSettings.subScene = sub_scene;
+    instSettings.transform = ResonanceUtils::to_ipl_matrix(transform);
+    IPLInstancedMesh inst_mesh = nullptr;
+    if (iplInstancedMeshCreate(scene, &instSettings, &inst_mesh) != IPL_STATUS_SUCCESS) {
+        ResonanceLog::error("ResonanceSceneManager: iplInstancedMeshCreate failed (attach_sub_scene).");
+        built = BuiltSubScene(sub_scene, mesh);
+        return;
+    }
+    iplInstancedMeshAdd(inst_mesh, scene);
+    iplSceneCommit(scene);
+
+    state.sub_scenes.push_back(sub_scene);
+    state.instanced_meshes.push_back(inst_mesh);
+    state.instanced_transforms.push_back(instSettings.transform);
+    // Keep the StaticMesh retain so callers can Remove+Release from the sub-scene.
+    if (state.meshes_in_sub)
+        state.meshes_in_sub->push_back(mesh);
+    note_static_scene_added(asset, debug_ctx, wants_debug_viz, state, transform);
+}
+
 void ResonanceSceneManager::add_static_scene_from_asset(IPLContext ctx, IPLScene scene, const Ref<ResonanceGeometryAsset>& asset,
                                                         RayTraceDebugContext* debug_ctx, bool wants_debug_viz, RuntimeSceneState& state,
                                                         const Transform3D& transform, IPLSceneType scene_type, IPLEmbreeDevice embree,
@@ -351,86 +439,26 @@ void ResonanceSceneManager::add_static_scene_from_asset(IPLContext ctx, IPLScene
     if (!asset.is_valid() || !asset->is_valid() || !scene || asset->get_size() == 0)
         return;
 
-    IPLSerializedObjectSettings serialSettings{};
-    serialSettings.data = const_cast<IPLbyte*>(reinterpret_cast<const IPLbyte*>(asset->get_data_ptr()));
-    serialSettings.size = static_cast<IPLsize>(asset->get_size());
-    IPLSerializedObject serialObj = nullptr;
-    if (iplSerializedObjectCreate(ctx, &serialSettings, &serialObj) != IPL_STATUS_SUCCESS) {
-        ResonanceLog::error("ResonanceSceneManager: iplSerializedObjectCreate failed (add_static_scene_from_asset).");
+    if (force_instanced || !transform.is_equal_approx(Transform3D())) {
+        if (std::optional<BuiltSubScene> built = build_sub_scene(ctx, asset, scene_type, embree, radeon))
+            attach_sub_scene(scene, std::move(*built), asset, debug_ctx, wants_debug_viz, state, transform);
         return;
     }
-
-    const bool use_instanced = force_instanced || !transform.is_equal_approx(Transform3D());
-    int tri = asset->get_triangle_count();
-
-    if (use_instanced) {
-        IPLSceneSettings subSceneSettings{};
-        subSceneSettings.type = scene_type;
-        subSceneSettings.embreeDevice = embree;
-        subSceneSettings.radeonRaysDevice = radeon;
-        IPLScene sub_scene = nullptr;
-        if (iplSceneCreate(ctx, &subSceneSettings, &sub_scene) != IPL_STATUS_SUCCESS) {
-            ResonanceLog::error("ResonanceSceneManager: iplSceneCreate failed (add_static_scene_from_asset instanced).");
-            iplSerializedObjectRelease(&serialObj);
-            return;
-        }
-
-        IPLStaticMesh loadMesh = nullptr;
-        if (iplStaticMeshLoad(sub_scene, serialObj, nullptr, nullptr, &loadMesh) != IPL_STATUS_SUCCESS) {
-            ResonanceLog::error("ResonanceSceneManager: iplStaticMeshLoad failed (add_static_scene_from_asset instanced).");
-            iplSerializedObjectRelease(&serialObj);
-            iplSceneRelease(&sub_scene);
-            return;
-        }
+    IPLSerializedObject serialObj = open_geometry_asset(ctx, asset);
+    if (!serialObj)
+        return;
+    IPLStaticMesh loadMesh = nullptr;
+    if (iplStaticMeshLoad(scene, serialObj, nullptr, nullptr, &loadMesh) != IPL_STATUS_SUCCESS) {
+        ResonanceLog::error("ResonanceSceneManager: iplStaticMeshLoad failed (add_static_scene_from_asset direct).");
         iplSerializedObjectRelease(&serialObj);
-        iplStaticMeshAdd(loadMesh, sub_scene);
-        iplSceneCommit(sub_scene);
-
-        IPLInstancedMeshSettings instSettings{};
-        instSettings.subScene = sub_scene;
-        instSettings.transform = ResonanceUtils::to_ipl_matrix(transform);
-
-        IPLInstancedMesh inst_mesh = nullptr;
-        if (iplInstancedMeshCreate(scene, &instSettings, &inst_mesh) != IPL_STATUS_SUCCESS) {
-            ResonanceLog::error("ResonanceSceneManager: iplInstancedMeshCreate failed (add_static_scene_from_asset).");
-            iplStaticMeshRemove(loadMesh, sub_scene);
-            iplStaticMeshRelease(&loadMesh);
-            iplSceneRelease(&sub_scene);
-            return;
-        }
-        iplInstancedMeshAdd(inst_mesh, scene);
-        iplSceneCommit(scene);
-
-        state.sub_scenes.push_back(sub_scene);
-        state.instanced_meshes.push_back(inst_mesh);
-        state.instanced_transforms.push_back(ResonanceUtils::to_ipl_matrix(transform));
-        // Keep the StaticMesh retain so callers can Remove+Release from the sub-scene.
-        if (state.meshes_in_sub)
-            state.meshes_in_sub->push_back(loadMesh);
-    } else {
-        IPLStaticMesh loadMesh = nullptr;
-        if (iplStaticMeshLoad(scene, serialObj, nullptr, nullptr, &loadMesh) != IPL_STATUS_SUCCESS) {
-            ResonanceLog::error("ResonanceSceneManager: iplStaticMeshLoad failed (add_static_scene_from_asset direct).");
-            iplSerializedObjectRelease(&serialObj);
-            return;
-        }
-        iplSerializedObjectRelease(&serialObj);
-
-        iplStaticMeshAdd(loadMesh, scene);
-        iplSceneCommit(scene);
-        state.meshes.push_back(loadMesh);
+        return;
     }
+    iplSerializedObjectRelease(&serialObj);
 
-    state.tri_count += tri;
-    if (tri > 0 && state.global_triangle_count)
-        state.global_triangle_count->fetch_add(tri, std::memory_order_release);
-    if (state.scene_dirty)
-        state.scene_dirty->store(true);
-    if (wants_debug_viz && debug_ctx) {
-        int dbg_id = register_asset_debug_geometry(asset, debug_ctx, transform);
-        if (dbg_id >= 0)
-            state.debug_ids.push_back(dbg_id);
-    }
+    iplStaticMeshAdd(loadMesh, scene);
+    iplSceneCommit(scene);
+    state.meshes.push_back(loadMesh);
+    note_static_scene_added(asset, debug_ctx, wants_debug_viz, state, transform);
 }
 
 void ResonanceSceneManager::load_static_scene_from_asset(IPLContext ctx, IPLScene scene, const Ref<ResonanceGeometryAsset>& asset,

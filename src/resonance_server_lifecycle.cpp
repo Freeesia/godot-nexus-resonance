@@ -578,6 +578,11 @@ bool ResonanceServer::_init_scene_and_simulator() {
 }
 
 void ResonanceServer::_start_worker_thread() {
+    static_pack_builder_.start(
+        [this](const StaticPackChange& change) {
+            return ResonanceSceneManager::build_sub_scene(_ctx(), change.asset, _tracer_type_for_mesh_operations(), _embree(), _radeon());
+        },
+        [this] { _wake_phonon_worker_for_lifecycle(); });
     {
         std::lock_guard<std::mutex> lock(reflections_worker_mutex_);
         reflections_pass_request_pending_ = false;
@@ -926,6 +931,7 @@ void ResonanceServer::_shutdown_steam_audio() {
         _stop_and_join_worker();
     }
     resource_pool_.stop();
+    static_pack_builder_.stop();
     // The reflections worker reads and writes these, so they may only be reset once it has stopped.
     reflection_have_last_pass_ = false;
     pathing_have_last_pass_ = false;
