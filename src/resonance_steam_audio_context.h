@@ -52,7 +52,7 @@ class ResonanceSteamAudioContext {
     /// voice makes that call before the voice is mixed, so the threads that mix only read.
     IPLHRTF get_hrtf() const;
     /// Fyvem-Change: parallel-mix-safe. An IPLHRTF keeps the scratch of its direction lookup inside, so two binaural
-    /// effects must not run on it at once. A loan spins until the HRTF is free, as each effect holds it only for one block.
+    /// effects must not run on it at once. A loan yields until the HRTF is free, as each effect holds it only for one block.
     class HrtfLoan {
       public:
         explicit HrtfLoan(const ResonanceSteamAudioContext& context);
