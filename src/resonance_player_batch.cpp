@@ -127,10 +127,7 @@ void ResonancePlayer::internal_batch_tick(ResonanceServer* srv, const Transform3
             pb->submix_slot_.publish(batch_submix_);
             pb->submix_published_ = batch_submix_.serial;
         }
-        if (pb->band_published_ != batch_bands_.serial) {
-            pb->band_slot_.publish(batch_bands_);
-            pb->band_published_ = batch_bands_.serial;
-        }
+        pb->publish_bands(batch_bands_);
     }
 
     if (batch_playing_ && _batch_finish_or_drain(srv, p_delta)) {
@@ -577,6 +574,13 @@ void ResonancePlayer::set_submix(const PackedFloat32Array& p_effects, float p_ga
     ERR_FAIL_COND_MSG(!batch_driven_, "ResonancePlayer.set_submix: the player must be batch_driven.");
     ERR_FAIL_COND_MSG(!batch_submix_.set(p_effects, p_gain_left, p_gain_right),
                       "ResonancePlayer.set_submix: effects must be up to 8 groups of 7 floats, all values finite.");
+}
+
+void ResonanceStreamPlayback::publish_bands(const resonance::BandGains& p_bands) {
+    if (band_published_ != p_bands.serial) {
+        band_slot_.publish(p_bands);
+        band_published_ = p_bands.serial;
+    }
 }
 
 void ResonanceStreamPlayback::_sync_submix() {

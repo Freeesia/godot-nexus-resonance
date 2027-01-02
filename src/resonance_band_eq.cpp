@@ -119,8 +119,14 @@ void solve_band_filters(const BandDecibels& target_db, float mix_rate, BandDecib
         gains_db[m] = static_cast<float>(gains[m]);
 }
 
+void BandEq::restart() {
+    starting_ = true;
+    state_ = {};
+}
+
 bool BandEq::advance(int frames, const BandDecibels& target_db, float mix_rate) {
-    const float alpha = 1.0f - std::exp(-static_cast<float>(frames) / (mix_rate * 0.05f));
+    const float alpha = starting_ ? 1.0f : 1.0f - std::exp(-static_cast<float>(frames) / (mix_rate * 0.05f));
+    starting_ = false;
     bool active = false;
     for (int m = 0; m < kEqBands; ++m) {
         const float diff = target_db[m] - current_db_[m];

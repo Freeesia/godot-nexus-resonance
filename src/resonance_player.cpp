@@ -213,6 +213,8 @@ void ResonanceStreamPlayback::_start(double from_pos) {
 }
 
 void ResonanceStreamPlayback::_reset_voice_dsp_state() {
+    band_direct_eq_.restart(); // Fyvem-Change: band-eq-start.
+    band_indirect_eq_.restart();
     prev_direct_weight = 0.0f;
     prev_conv_reflections_mix_level_ = 0.0f;
     prev_parametric_reflections_mix_level_ = 0.0f;
