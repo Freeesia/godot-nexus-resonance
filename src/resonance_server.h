@@ -36,6 +36,7 @@
 #include "resonance_geometry_asset.h"
 #include "resonance_godot_physics_scene_bridge.h"
 #include "resonance_ipl_resource_pool_backend.h"
+#include "resonance_static_pack_builder.h"
 #include "resonance_listener_reverb_policy.h"
 #include "resonance_pathing_deviation_policy.h"
 #include "resonance_pathing_fetch_policy.h"
@@ -208,8 +209,9 @@ class ResonanceServer : public Object {
     int _runtime_static_triangle_count = 0;
     void _remove_static_pack_assume_locked(const RuntimeStaticPack& pack);
     void _clear_static_packs_assume_locked();
+    /// \p built is the sub-scene of the asset, or null to build it here.
     bool _create_instanced_static_pack_assume_locked(const Ref<ResonanceGeometryAsset>& asset, const Transform3D& transform,
-                                                     RuntimeStaticPack& out);
+                                                     RuntimeStaticPack& out, BuiltSubScene* built = nullptr);
     /// A null asset removes the pack.
     struct StaticPackChange {
         Ref<ResonanceGeometryAsset> asset;
@@ -223,6 +225,10 @@ class ResonanceServer : public Object {
     bool _has_pending_static_pack_changes();
     void _apply_pending_static_pack_changes_assume_locked();
     void _apply_static_pack_change_assume_locked(uint64_t object_id, const StaticPackChange& change);
+    void _install_static_pack_assume_locked(uint64_t object_id, const StaticPackChange& change, BuiltSubScene* built);
+    resonance::StaticPackBuilder<StaticPackChange, BuiltSubScene> static_pack_builder_;
+    /// For bakes: also waits for the builds of the changes and attaches them.
+    void _finish_static_pack_changes_assume_locked();
     std::unordered_map<int32_t, std::unique_ptr<AttenuationEntry>> _source_attenuation_entries;
     std::recursive_mutex _attenuation_callback_mutex;
     /// Fyvem-Change: pathing-edge-fade. Listener of the running pathing pass, written by the worker before the pass.

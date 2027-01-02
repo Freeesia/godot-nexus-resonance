@@ -104,7 +104,7 @@ PackedVector3Array ResonanceServer::generate_probes_scene_aware(const Transform3
     BakeSceneScratch scratch;
     {
         std::lock_guard<std::mutex> lock(simulation_mutex);
-        _apply_pending_static_pack_changes_assume_locked();
+        _finish_static_pack_changes_assume_locked();
         apply_queued_scene_mesh_changes_assume_locked();
         if (scene_dirty.load(std::memory_order_acquire)) {
             _commit_simulator_scene_graph_if_dirty_assume_locked(nullptr);
@@ -203,6 +203,7 @@ void ResonanceServer::_clear_static_packs_assume_locked() {
         std::lock_guard<std::mutex> queue_lock(static_pack_queue_mutex_);
         static_pack_queue_.clear();
     }
+    static_pack_builder_.clear();
     if (!_runtime_static_packs.empty())
         discard_removed_scene_meshes_ = true;
     for (const auto& kv : _runtime_static_packs) {
@@ -213,7 +214,8 @@ void ResonanceServer::_clear_static_packs_assume_locked() {
 }
 
 bool ResonanceServer::_create_instanced_static_pack_assume_locked(const Ref<ResonanceGeometryAsset>& asset,
-                                                                  const Transform3D& transform, RuntimeStaticPack& out) {
+                                                                  const Transform3D& transform, RuntimeStaticPack& out,
+                                                                  BuiltSubScene* built) {
     out = RuntimeStaticPack{};
     if (!asset.is_valid() || !asset->is_valid() || !scene || !_ctx())
         return false;
@@ -241,6 +243,9 @@ bool ResonanceServer::_create_instanced_static_pack_assume_locked(const Ref<Reso
         meshes_in_sub.push_back(removed->static_mesh);
         removed_scene_triangles_ -= removed->triangle_count;
         removed_scene_meshes_.erase(removed);
+    } else if (built) {
+        scene_manager_.attach_sub_scene(scene, std::move(*built), asset, &ray_trace_debug_context_, wants_debug_reflection_viz(), state,
+                                        transform);
     } else {
         scene_manager_.add_static_scene_from_asset(_ctx(), scene, asset, &ray_trace_debug_context_, wants_debug_reflection_viz(),
                                                    state, transform, _tracer_type_for_mesh_operations(), _embree(), _radeon(),
@@ -310,7 +315,7 @@ void ResonanceServer::_queue_static_pack_change(uint64_t object_id, StaticPackCh
 
 bool ResonanceServer::_has_pending_static_pack_changes() {
     std::lock_guard<std::mutex> queue_lock(static_pack_queue_mutex_);
-    return !static_pack_queue_.empty();
+    return !static_pack_queue_.empty() || static_pack_builder_.has_finished();
 }
 
 void ResonanceServer::_apply_pending_static_pack_changes_assume_locked() {
@@ -321,9 +326,18 @@ void ResonanceServer::_apply_pending_static_pack_changes_assume_locked() {
     }
     for (const auto& [object_id, change] : changes)
         _apply_static_pack_change_assume_locked(object_id, change);
+    for (auto& [object_id, pack] : static_pack_builder_.take_finished())
+        _install_static_pack_assume_locked(object_id, pack.first, &pack.second);
+}
+
+void ResonanceServer::_finish_static_pack_changes_assume_locked() {
+    _apply_pending_static_pack_changes_assume_locked();
+    static_pack_builder_.wait_until_idle();
+    _apply_pending_static_pack_changes_assume_locked();
 }
 
 void ResonanceServer::_apply_static_pack_change_assume_locked(uint64_t object_id, const StaticPackChange& change) {
+    static_pack_builder_.cancel(object_id);
     auto it = _runtime_static_packs.find(object_id);
     if (change.asset.is_null()) {
         if (it == _runtime_static_packs.end())
@@ -340,11 +354,22 @@ void ResonanceServer::_apply_static_pack_change_assume_locked(uint64_t object_id
         it->second.godot_transform.is_equal_approx(change.transform)) {
         return;
     }
-    // Build the replacement first so a failure keeps the existing pack.
+    // Fyvem-Change: static-pack-build-thread. Building a large mesh here would hold up every direct pass.
+    const std::string key = static_pack_key(change.asset, change.transform);
+    const bool kept = std::any_of(removed_scene_meshes_.begin(), removed_scene_meshes_.end(),
+                                  [&key](const SceneMesh& mesh) { return mesh.pack_key == key; });
+    if (kept)
+        _install_static_pack_assume_locked(object_id, change, nullptr);
+    else
+        static_pack_builder_.submit(object_id, change);
+}
+
+void ResonanceServer::_install_static_pack_assume_locked(uint64_t object_id, const StaticPackChange& change, BuiltSubScene* built) {
+    // Attach the replacement first so a failure keeps the existing pack.
     RuntimeStaticPack pack;
-    if (!_create_instanced_static_pack_assume_locked(change.asset, change.transform, pack))
+    if (!_create_instanced_static_pack_assume_locked(change.asset, change.transform, pack, built))
         return;
-    it = _runtime_static_packs.find(object_id);
+    const auto it = _runtime_static_packs.find(object_id);
     if (it != _runtime_static_packs.end()) {
         _remove_static_pack_assume_locked(it->second);
         _runtime_static_packs.erase(it);
@@ -652,7 +677,7 @@ bool ResonanceServer::_with_bake_scene(std::function<bool(IPLScene)> bake_fn) {
     std::unique_lock<resonance::WriterPreferringSharedMutex> exclusive_lock(phonon_context_exclusive_mutex_);
     {
         std::lock_guard<std::mutex> lock(simulation_mutex);
-        _apply_pending_static_pack_changes_assume_locked();
+        _finish_static_pack_changes_assume_locked();
         apply_queued_scene_mesh_changes_assume_locked();
         if (scene_dirty.load(std::memory_order_acquire)) {
             _commit_simulator_scene_graph_if_dirty_assume_locked(nullptr);

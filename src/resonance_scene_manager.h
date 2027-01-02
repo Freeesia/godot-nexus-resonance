@@ -10,7 +10,9 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/transform3d.hpp>
+#include <optional>
 #include <phonon.h>
+#include <utility>
 #include <vector>
 
 namespace godot {
@@ -54,6 +56,28 @@ struct RuntimeSceneState {
           instanced_transforms(it), meshes_in_sub(mis) {}
 };
 
+/// Fyvem-Change: static-pack-build-thread. A committed sub-scene with one mesh, released unless release() hands it over.
+class BuiltSubScene {
+  public:
+    BuiltSubScene(IPLScene scene, IPLStaticMesh mesh) : scene_(scene), mesh_(mesh) {}
+    BuiltSubScene(BuiltSubScene&& other) noexcept
+        : scene_(std::exchange(other.scene_, nullptr)), mesh_(std::exchange(other.mesh_, nullptr)) {}
+    BuiltSubScene& operator=(BuiltSubScene&& other) noexcept {
+        std::swap(scene_, other.scene_);
+        std::swap(mesh_, other.mesh_);
+        return *this;
+    }
+    ~BuiltSubScene();
+
+    std::pair<IPLScene, IPLStaticMesh> release() {
+        return {std::exchange(scene_, nullptr), std::exchange(mesh_, nullptr)};
+    }
+
+  private:
+    IPLScene scene_ = nullptr;
+    IPLStaticMesh mesh_ = nullptr;
+};
+
 /// The scene handle stays in ResonanceServer and is passed in.
 class ResonanceSceneManager {
   public:
@@ -75,6 +99,15 @@ class ResonanceSceneManager {
                                      RayTraceDebugContext* debug_ctx, bool wants_debug_viz, RuntimeSceneState& state,
                                      const Transform3D& transform, IPLSceneType scene_type, IPLEmbreeDevice embree, IPLRadeonRaysDevice radeon,
                                      bool force_instanced = false);
+
+    /// Touches no other scene, so it may run while another thread traces or commits one (Fyvem-Change: static-pack-build-thread).
+    static std::optional<BuiltSubScene> build_sub_scene(IPLContext ctx, const Ref<ResonanceGeometryAsset>& asset,
+                                                        IPLSceneType scene_type, IPLEmbreeDevice embree,
+                                                        IPLRadeonRaysDevice radeon);
+    /// Instances \p built in the scene. \p asset is the one it was built from.
+    void attach_sub_scene(IPLScene scene, BuiltSubScene built, const Ref<ResonanceGeometryAsset>& asset,
+                          RayTraceDebugContext* debug_ctx, bool wants_debug_viz, RuntimeSceneState& state,
+                          const Transform3D& transform);
 
     void load_static_scene_from_asset(IPLContext ctx, IPLScene scene, const Ref<ResonanceGeometryAsset>& asset,
                                       RayTraceDebugContext* debug_ctx, bool wants_debug_viz, RuntimeSceneState& state,
@@ -106,6 +139,8 @@ class ResonanceSceneManager {
     static String resource_save_path(const String& p_path);
 
   private:
+    static void note_static_scene_added(const Ref<ResonanceGeometryAsset>& asset, RayTraceDebugContext* debug_ctx, bool wants_debug_viz,
+                                        RuntimeSceneState& state, const Transform3D& transform);
     /// export_root is the initial scene_root; subtrees are pruned per should_prune_static_export_subtree.
     static void collect_static_geometry_recursive(Node* node, Node* export_root, std::vector<ResonanceGeometry*>& out);
     static StaticMeshData collect_static_mesh_data(Node* scene_root);
