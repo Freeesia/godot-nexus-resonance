@@ -209,13 +209,15 @@ class ResonanceServer : public Object {
     int _runtime_static_triangle_count = 0;
     void _remove_static_pack_assume_locked(const RuntimeStaticPack& pack);
     void _clear_static_packs_assume_locked();
-    /// \p built is the sub-scene of the asset, or null to build it here.
+    /// \p out is a new pack, whose key is taken here when it has none. \p built is the sub-scene of the asset, or null to build it here.
     bool _create_instanced_static_pack_assume_locked(const Ref<ResonanceGeometryAsset>& asset, const Transform3D& transform,
                                                      RuntimeStaticPack& out, BuiltSubScene* built = nullptr);
     /// A null asset removes the pack.
     struct StaticPackChange {
         Ref<ResonanceGeometryAsset> asset;
         Transform3D transform;
+        std::string key; // static_pack_key(), taken once when the change is applied.
+        bool operator==(const StaticPackChange& other) const { return asset == other.asset && transform == other.transform; }
     };
     std::mutex static_pack_queue_mutex_;
     /// Latest change per pack id; applied by the worker between passes so the main thread never waits
@@ -224,7 +226,7 @@ class ResonanceServer : public Object {
     void _queue_static_pack_change(uint64_t object_id, StaticPackChange change);
     bool _has_pending_static_pack_changes();
     void _apply_pending_static_pack_changes_assume_locked();
-    void _apply_static_pack_change_assume_locked(uint64_t object_id, const StaticPackChange& change);
+    void _apply_static_pack_change_assume_locked(uint64_t object_id, StaticPackChange change);
     void _install_static_pack_assume_locked(uint64_t object_id, const StaticPackChange& change, BuiltSubScene* built);
     resonance::StaticPackBuilder<StaticPackChange, BuiltSubScene> static_pack_builder_;
     /// For bakes: also waits for the builds of the changes and attaches them.

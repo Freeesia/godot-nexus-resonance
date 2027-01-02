@@ -55,6 +55,16 @@ class StaticPackBuilder {
         work_cv_.notify_one();
     }
 
+    /// True when the latest request of the id is this input and it is not taken yet.
+    bool holds(uint64_t id, const Input& input) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (const auto it = pending_.find(id); it != pending_.end())
+            return it->second == input;
+        if (const auto it = finished_.find(id); it != finished_.end())
+            return it->second.first == input;
+        return building_ && building_wanted_ && building_id_ == id && *building_input_ == input;
+    }
+
     void cancel(uint64_t id) {
         std::lock_guard<std::mutex> lock(mutex_);
         _cancel_locked(id);
@@ -100,11 +110,13 @@ class StaticPackBuilder {
                 return;
             auto node = pending_.extract(pending_.begin());
             building_id_ = node.key();
+            building_input_ = &node.mapped();
             building_ = building_wanted_ = true;
             lock.unlock();
             std::optional<Output> output = build_(node.mapped());
             lock.lock();
             const bool keep = building_wanted_ && output;
+            building_wanted_ = false;
             if (keep)
                 finished_.insert_or_assign(node.key(), std::make_pair(std::move(node.mapped()), std::move(*output)));
             lock.unlock();
@@ -127,6 +139,7 @@ class StaticPackBuilder {
     std::map<uint64_t, Input> pending_;
     Finished finished_;
     uint64_t building_id_ = 0;
+    const Input* building_input_ = nullptr;
     bool building_ = false;
     bool building_wanted_ = false;
     bool running_ = false;

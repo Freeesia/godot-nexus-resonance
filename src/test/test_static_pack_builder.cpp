@@ -107,3 +107,21 @@ TEST_CASE("StaticPackBuilder: a failed build returns nothing and the next one st
     REQUIRE(finished.size() == 1);
     REQUIRE(finished.count(8) == 1);
 }
+
+TEST_CASE("StaticPackBuilder: holds the latest request until it is taken", "[static_pack]") {
+    Fixture f;
+    f.start();
+    f.builder.submit(7, 70);
+    f.started.get_future().wait();
+    f.builder.submit(8, 80);
+    REQUIRE(f.builder.holds(7, 70));
+    REQUIRE_FALSE(f.builder.holds(7, 71));
+    REQUIRE(f.builder.holds(8, 80));
+    f.builder.cancel(7);
+    REQUIRE_FALSE(f.builder.holds(7, 70));
+    f.release.set_value();
+    f.builder.wait_until_idle();
+    REQUIRE(f.builder.holds(8, 80));
+    f.builder.take_finished();
+    REQUIRE_FALSE(f.builder.holds(8, 80));
+}

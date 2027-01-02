@@ -216,11 +216,11 @@ void ResonanceServer::_clear_static_packs_assume_locked() {
 bool ResonanceServer::_create_instanced_static_pack_assume_locked(const Ref<ResonanceGeometryAsset>& asset,
                                                                   const Transform3D& transform, RuntimeStaticPack& out,
                                                                   BuiltSubScene* built) {
-    out = RuntimeStaticPack{};
     if (!asset.is_valid() || !asset->is_valid() || !scene || !_ctx())
         return false;
 
-    out.key = static_pack_key(asset, transform);
+    if (out.key.empty())
+        out.key = static_pack_key(asset, transform);
     const auto removed = std::find_if(removed_scene_meshes_.begin(), removed_scene_meshes_.end(),
                                       [&out](const SceneMesh& mesh) { return mesh.pack_key == out.key; });
     std::vector<IPLStaticMesh> meshes;
@@ -336,7 +336,10 @@ void ResonanceServer::_finish_static_pack_changes_assume_locked() {
     _apply_pending_static_pack_changes_assume_locked();
 }
 
-void ResonanceServer::_apply_static_pack_change_assume_locked(uint64_t object_id, const StaticPackChange& change) {
+void ResonanceServer::_apply_static_pack_change_assume_locked(uint64_t object_id, StaticPackChange change) {
+    // The caller registers every loaded pack again, also those still being built.
+    if (change.asset.is_valid() && static_pack_builder_.holds(object_id, change))
+        return;
     static_pack_builder_.cancel(object_id);
     auto it = _runtime_static_packs.find(object_id);
     if (change.asset.is_null()) {
@@ -355,18 +358,19 @@ void ResonanceServer::_apply_static_pack_change_assume_locked(uint64_t object_id
         return;
     }
     // Fyvem-Change: static-pack-build-thread. Building a large mesh here would hold up every direct pass.
-    const std::string key = static_pack_key(change.asset, change.transform);
+    change.key = static_pack_key(change.asset, change.transform);
     const bool kept = std::any_of(removed_scene_meshes_.begin(), removed_scene_meshes_.end(),
-                                  [&key](const SceneMesh& mesh) { return mesh.pack_key == key; });
+                                  [&change](const SceneMesh& mesh) { return mesh.pack_key == change.key; });
     if (kept)
         _install_static_pack_assume_locked(object_id, change, nullptr);
     else
-        static_pack_builder_.submit(object_id, change);
+        static_pack_builder_.submit(object_id, std::move(change));
 }
 
 void ResonanceServer::_install_static_pack_assume_locked(uint64_t object_id, const StaticPackChange& change, BuiltSubScene* built) {
     // Attach the replacement first so a failure keeps the existing pack.
     RuntimeStaticPack pack;
+    pack.key = change.key;
     if (!_create_instanced_static_pack_assume_locked(change.asset, change.transform, pack, built))
         return;
     const auto it = _runtime_static_packs.find(object_id);
