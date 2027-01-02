@@ -491,7 +491,8 @@ void ResonanceDirectProcessor::apply_spatialization(const IPLVector3& dir, const
             binParams.direction = dir;
             binParams.interpolation = hrtf_bilinear ? IPL_HRTFINTERPOLATION_BILINEAR : IPL_HRTFINTERPOLATION_NEAREST;
             binParams.spatialBlend = sb;
-            binParams.hrtf = hrtf_handle;
+            const auto hrtf = ResonanceServer::get_singleton()->borrow_hrtf(); // Fyvem-Change: parallel-mix-safe.
+            binParams.hrtf = hrtf.get();
             binParams.peakDelays = nullptr;
             iplBinauralEffectApply(binaural_effect, &binParams, const_cast<IPLAudioBuffer*>(&direct_out), binaural_out);
             if (binaural_out != &out)
@@ -527,7 +528,8 @@ void ResonanceDirectProcessor::apply_spatialization(const IPLVector3& dir, const
             binParams.direction = dir;
             binParams.interpolation = hrtf_bilinear ? IPL_HRTFINTERPOLATION_BILINEAR : IPL_HRTFINTERPOLATION_NEAREST;
             binParams.spatialBlend = sb;
-            binParams.hrtf = hrtf_handle;
+            const auto hrtf = ResonanceServer::get_singleton()->borrow_hrtf(); // Fyvem-Change: parallel-mix-safe.
+            binParams.hrtf = hrtf.get();
             binParams.peakDelays = nullptr;
             iplBinauralEffectApply(binaural_effect, &binParams, const_cast<IPLAudioBuffer*>(&direct_out), binaural_out);
 
@@ -548,7 +550,8 @@ void ResonanceDirectProcessor::apply_spatialization(const IPLVector3& dir, const
             binParams.direction = dir;
             binParams.interpolation = hrtf_bilinear ? IPL_HRTFINTERPOLATION_BILINEAR : IPL_HRTFINTERPOLATION_NEAREST;
             binParams.spatialBlend = sb;
-            binParams.hrtf = hrtf_handle;
+            const auto hrtf = ResonanceServer::get_singleton()->borrow_hrtf(); // Fyvem-Change: parallel-mix-safe.
+            binParams.hrtf = hrtf.get();
             binParams.peakDelays = nullptr;
             iplBinauralEffectApply(binaural_effect, &binParams, const_cast<IPLAudioBuffer*>(&direct_out), binaural_out);
             if (binaural_out != &out)
@@ -561,7 +564,8 @@ void ResonanceDirectProcessor::apply_spatialization(const IPLVector3& dir, const
         binParams.direction = dir;
         binParams.interpolation = hrtf_bilinear ? IPL_HRTFINTERPOLATION_BILINEAR : IPL_HRTFINTERPOLATION_NEAREST;
         binParams.spatialBlend = spatial_blend;
-        binParams.hrtf = hrtf_handle;
+        const auto hrtf = ResonanceServer::get_singleton()->borrow_hrtf(); // Fyvem-Change: parallel-mix-safe.
+        binParams.hrtf = hrtf.get();
         binParams.peakDelays = nullptr;
         iplBinauralEffectApply(binaural_effect, &binParams, const_cast<IPLAudioBuffer*>(&direct_out), binaural_out);
         if (binaural_out != &out)

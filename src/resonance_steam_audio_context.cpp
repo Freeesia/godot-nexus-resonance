@@ -5,6 +5,7 @@
 #include <climits>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <thread>
 #if defined(_WIN32) && defined(_MSC_VER)
 #include <excpt.h>
 #endif
@@ -297,6 +298,12 @@ IPLHRTF ResonanceSteamAudioContext::get_hrtf() const {
         }
     }
     return hrtf_[0];
+}
+
+ResonanceSteamAudioContext::HrtfLoan::HrtfLoan(const ResonanceSteamAudioContext& context) : busy_(context.hrtf_busy_) {
+    while (busy_.exchange(true, std::memory_order_acquire))
+        std::this_thread::yield();
+    hrtf_ = context.get_hrtf();
 }
 
 void ResonanceSteamAudioContext::shutdown() {

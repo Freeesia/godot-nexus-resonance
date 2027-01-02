@@ -322,7 +322,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     std::atomic<uint64_t> instrumentation_block_time_total_us_{0};
     resonance::BlockStageTotals instrumentation_block_stages_;
     resonance::BlockTimeHistogram instrumentation_block_time_histogram_;
-    // Thread that ran the first block; kept across resets because the audio thread does not change.
+    // Thread that ran the first block; kept across resets.
     std::atomic<int64_t> instrumentation_audio_thread_id_{resonance::kUnknownOsThreadId};
     /// _mix calls that fell behind real time.
     std::atomic<uint64_t> instrumentation_late_mix_count{0};
@@ -416,6 +416,10 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
 
     virtual int32_t _mix(AudioFrame* buffer, float rate_scale, int32_t frames) override;
     virtual void _start(double from_pos) override;
+    /// Fyvem-Change: parallel-mix-safe. A virtual of the engine fork that the bindings do not know: the AudioServer may
+    /// mix playbacks of different non-zero groups at the same time. Voices of one player share its reflection effect.
+    /// The wrapped stream is mixed on the same worker threads, so it must not call AudioServer.lock while mixing either.
+    int64_t _get_parallel_mix_group() const;
 
     /// Allocates the IPL effects and buffers on main so the first _mix does not stall the audio thread. Idempotent.
     bool prewarm_steam_audio();

@@ -48,8 +48,26 @@ class ResonanceSteamAudioContext {
     IPLOpenCLDevice get_opencl_device() const { return opencl_device_; }
     IPLRadeonRaysDevice get_radeon_rays_device() const { return radeon_rays_device_; }
     IPLTrueAudioNextDevice get_tan_device() const { return tan_device_; }
-    /// Audio thread only. Despite const, it swaps in an HRTF that init wrote to hrtf_[1].
+    /// Despite const, the first call after init swaps in the HRTF that init wrote to hrtf_[1]. Creating the effects of a
+    /// voice makes that call before the voice is mixed, so the threads that mix only read.
     IPLHRTF get_hrtf() const;
+    /// Fyvem-Change: parallel-mix-safe. An IPLHRTF keeps the scratch of its direction lookup inside, so two binaural
+    /// effects must not run on it at once. A loan yields until the HRTF is free, as each effect holds it only for one block.
+    class HrtfLoan {
+      public:
+        explicit HrtfLoan(const ResonanceSteamAudioContext& context);
+        ~HrtfLoan() { busy_.store(false, std::memory_order_release); }
+        HrtfLoan(const HrtfLoan&) = delete;
+        HrtfLoan& operator=(const HrtfLoan&) = delete;
+        HrtfLoan(HrtfLoan&&) = delete;
+        HrtfLoan& operator=(HrtfLoan&&) = delete;
+
+        IPLHRTF get() const { return hrtf_; }
+
+      private:
+        std::atomic<bool>& busy_;
+        IPLHRTF hrtf_ = nullptr;
+    };
     IPLSceneType get_scene_type() const { return scene_type_; }
 
   private:
@@ -61,6 +79,7 @@ class ResonanceSteamAudioContext {
     IPLTrueAudioNextDevice tan_device_ = nullptr;
     mutable IPLHRTF hrtf_[2] = {nullptr, nullptr};
     mutable std::atomic<bool> new_hrtf_written_{false};
+    mutable std::atomic<bool> hrtf_busy_{false}; // Fyvem-Change: parallel-mix-safe.
     IPLSceneType scene_type_ = IPL_SCENETYPE_DEFAULT;
 };
 
