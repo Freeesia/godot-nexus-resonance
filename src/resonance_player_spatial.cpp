@@ -890,5 +890,12 @@ void ResonancePlayer::_deferred_push_playback_parameters() {
     // Fyvem-Change: transmission-ease. The last batch tick can be older than the first direct result.
     if (batch_driven_)
         _batch_ease_transmission(srv, 0.0);
+    // Fyvem-Change: band-eq-start. The voice may have started after that tick, and the parameters below let it sound.
+    std::vector<ResonanceStreamPlayback*> voices;
+    internal_copy_internal_playbacks(voices);
+    for (ResonanceStreamPlayback* pb : voices) {
+        if (pb)
+            pb->publish_bands(batch_bands_);
+    }
     _push_playback_parameters_from_simulation(srv, nullptr, 0.0);
 }

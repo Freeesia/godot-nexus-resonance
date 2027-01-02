@@ -260,6 +260,8 @@ if build_tests:
         build_dir + "test/test_reverb_data_point_query_policy.cpp",
         build_dir + "test/test_pathing_deviation_policy.cpp",
         build_dir + "test/test_geometry_transform_coalesce_policy.cpp",
+        build_dir + "test/test_band_eq.cpp",
+        build_dir + "resonance_band_eq.cpp",
         build_dir + "test/test_spatial_output_gate.cpp",
         build_dir + "test/test_source_simulation_table.cpp",
         build_dir + "test/test_fmod_source_sync_policy.cpp",

@@ -165,6 +165,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     /// audio thread.
     resonance::LatestValueSlot<resonance::BandGains> band_slot_;
     uint32_t band_published_ = 0; // Main thread only.
+    void publish_bands(const resonance::BandGains& p_bands);
     resonance::BandEq band_direct_eq_; // Audio thread only.
     resonance::BandEq band_indirect_eq_; // Audio thread only.
 

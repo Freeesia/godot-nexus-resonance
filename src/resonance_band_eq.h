@@ -25,11 +25,14 @@ struct BandGains {
 /// the last solved one is met by one step from the last gains.
 void solve_band_filters(const BandDecibels& target_db, float mix_rate, BandDecibels& gains);
 
-/// Audio-thread cascade over up to kMaxChannels channels. Filter gains move to the target with a 50 ms time constant.
-/// No allocation.
+/// Audio-thread cascade over up to kMaxChannels channels. Filter gains start at the first target and then move to the
+/// target with a 50 ms time constant. No allocation.
 class BandEq {
   public:
     static constexpr int kMaxChannels = 16;
+
+    /// The next block takes its target at once, as the first block of a voice does (Fyvem-Change: band-eq-start).
+    void restart();
 
     void process(float* const* channels, int channel_count, int frames, const BandDecibels& target_db, float mix_rate);
 
@@ -57,6 +60,8 @@ class BandEq {
     std::array<Section, kEqBands> sections_{};
     /// Transposed direct form II memory, [channel][band][z1, z2].
     std::array<std::array<std::array<float, 2>, kEqBands>, kMaxChannels> state_{};
+    /// True until the first block (Fyvem-Change: band-eq-start).
+    bool starting_ = true;
     /// True while state_ may hold memory, so an unused cascade does not clear it every block.
     bool filtering_ = false;
 };
