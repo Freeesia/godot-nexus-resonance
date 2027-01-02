@@ -1454,7 +1454,7 @@ void ResonanceStreamPlayback::_note_mix_timing(int32_t frames) {
 }
 
 int32_t ResonanceStreamPlayback::_mix(AudioFrame* buffer, float rate_scale, int32_t frames) {
-    const auto owner_lease = owner_link_.lease();
+    const auto owner_lease = owner_link_->lease();
     if (ResonanceServer::ipl_audio_teardown_active()) {
         for (int32_t i = 0; i < frames; i++) {
             buffer[i].left = 0.0f;

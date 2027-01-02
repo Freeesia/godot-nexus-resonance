@@ -130,8 +130,9 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
   private:
     /// The player can be freed on the main thread while the audio thread mixes. Audio-thread entry points hold a
     /// lease for their whole call; ~ResonancePlayer orphans the link and waits for that lease.
-    resonance::OwnerLink<ResonancePlayer> owner_link_;
-    ResonancePlayer* owner_player() const { return owner_link_.get(); }
+    /// Shared with the player, so it is orphaned even for a voice that never reached _start.
+    std::shared_ptr<resonance::OwnerLink<ResonancePlayer>> owner_link_ = std::make_shared<resonance::OwnerLink<ResonancePlayer>>();
+    ResonancePlayer* owner_player() const { return owner_link_->get(); }
     resonance::ExitPinned exit_pin_{this};
 
     /// Callback budget for live-path Steam blocks per _mix. The EOS tail drain bypasses this cap.
@@ -380,7 +381,6 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     void _write_output_rings_folded(); // Folds sa_final_mix_buffer down to stereo; clobbers temp_process_buffer_*
     void _zero_sa_final_mix();
     bool _drain_shared_reflection_tail(ResonanceServer* srv);
-    void internal_orphan_owner_player() { owner_link_.orphan(); }
 
     /// Mix with no dry input: renders the wet and direct tails. Always returns `frames`, padding with silence,
     /// so AudioServer does not detach the playback before the tail ends.
@@ -411,7 +411,7 @@ class ResonanceStreamPlayback : public AudioStreamPlayback {
     void set_base_playback(const Ref<AudioStreamPlayback>& p_playback);
     Ref<AudioStreamPlayback> get_base_playback() const { return base_playback; }
     Ref<AudioStreamPlayback> get_inner_stream_playback() const { return base_playback; }
-    void set_owner_player(ResonancePlayer* p_player) { owner_link_.set(p_player); }
+    void set_owner_link(std::shared_ptr<resonance::OwnerLink<ResonancePlayer>> p_link) { owner_link_ = std::move(p_link); }
     void update_parameters(const PlaybackParameters& p_params);
 
     virtual int32_t _mix(AudioFrame* buffer, float rate_scale, int32_t frames) override;
@@ -497,13 +497,13 @@ class ResonanceStream : public AudioStream {
     GDCLASS(ResonanceStream, AudioStream)
   private:
     Ref<AudioStream> base_stream;
-    ResonancePlayer* stream_owner_ = nullptr;
+    std::shared_ptr<resonance::OwnerLink<ResonancePlayer>> owner_link_ = std::make_shared<resonance::OwnerLink<ResonancePlayer>>();
 
   public:
     void set_base_stream(const Ref<AudioStream>& p_stream);
     Ref<AudioStream> get_base_stream() const { return base_stream; }
     Ref<AudioStream> get_inner_stream() const { return base_stream; }
-    void set_stream_owner(ResonancePlayer* p_player) { stream_owner_ = p_player; }
+    void set_owner_link(std::shared_ptr<resonance::OwnerLink<ResonancePlayer>> p_link) { owner_link_ = std::move(p_link); }
     virtual Ref<AudioStreamPlayback> _instantiate_playback() const override;
     virtual String _get_stream_name() const override { return "Resonance"; }
     virtual double _get_length() const override { return base_stream.is_valid() ? base_stream->get_length() : 0.0; }
@@ -607,6 +607,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     /// Mirror of is_playing() for the audio thread, which must not call Node APIs.
     std::atomic<bool> playing_for_audio_{false};
     void _publish_playing_for_audio();
+    std::shared_ptr<resonance::OwnerLink<ResonancePlayer>> playback_owner_link_ = std::make_shared<resonance::OwnerLink<ResonancePlayer>>();
     std::shared_ptr<ReverbParentLink> reverb_parent_link_ = std::make_shared<ReverbParentLink>();
     NodePath pathing_probe_volume;
     Ref<Resource> player_config; // ResonancePlayerConfig; null = behave as a plain AudioStreamPlayer3D
@@ -977,7 +978,7 @@ class ResonancePlayer : public AudioStreamPlayer3D {
     void _validate_property(PropertyInfo& p_property) const;
 
   public:
-    ResonancePlayer() = default;
+    ResonancePlayer() { playback_owner_link_->set(this); }
     ~ResonancePlayer() override;
 
     void _enter_tree() override;
