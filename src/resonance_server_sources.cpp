@@ -562,7 +562,10 @@ bool ResonanceServer::_update_source_internal(resonance::SimulationAccess access
     inputs.reverbScale[1] = 1.0f;
     inputs.reverbScale[2] = 1.0f;
     inputs.hybridReverbTransitionTime = hybrid_reverb_transition_time;
-    inputs.hybridReverbOverlapPercent = hybrid_reverb_overlap_percent;
+    // Fyvem-Change: reflection-ir-end. Without a hybrid effect nothing plays what the overlap takes out of the end of the IR.
+    const bool plays_hybrid =
+        reflection_type == resonance::kReflectionHybrid || get_source_reflection_type() == resonance::kReflectionHybrid;
+    inputs.hybridReverbOverlapPercent = plays_hybrid ? hybrid_reverb_overlap_percent : 0.0f;
 
     // The probe batch stays retained past SetInputs; the worker drain releases it.
     IPLProbeBatch pathing_batch_retained = nullptr;
