@@ -98,7 +98,7 @@ ResonanceStreamPlayback::~ResonanceStreamPlayback() {
     convolution_blocked_.store(true, std::memory_order_seq_cst);
     const int32_t handle = voice_source_handle_.exchange(-1, std::memory_order_acq_rel);
     const uint32_t epoch = voice_source_epoch_.exchange(0, std::memory_order_acq_rel);
-    const auto owner_lease = owner_link_.lease();
+    const auto owner_lease = owner_link_->lease();
     ResonancePlayer* owner = owner_lease.get();
     if (owner)
         owner->internal_unregister_playback(this);
@@ -176,7 +176,7 @@ void ResonanceStreamPlayback::update_parameters(const PlaybackParameters& p_para
 }
 
 void ResonanceStreamPlayback::_start(double from_pos) {
-    const auto owner_lease = owner_link_.lease();
+    const auto owner_lease = owner_link_->lease();
     ResonancePlayer* owner = owner_lease.get();
     input_started = false;
     // Closes the params gate again so a restart cannot burst at full volume with stale parameters.
@@ -324,7 +324,7 @@ Ref<AudioStreamPlayback> ResonanceStream::_instantiate_playback() const {
     }
     Ref<ResonanceStreamPlayback> playback;
     playback.instantiate();
-    playback->set_owner_player(stream_owner_);
+    playback->set_owner_link(owner_link_);
     if (base_stream.is_valid()) {
         playback->set_base_playback(base_stream->instantiate_playback());
     }
@@ -491,15 +491,7 @@ void ResonancePlayer::_exit_tree() {
 
 ResonancePlayer::~ResonancePlayer() {
     reverb_parent_link_->orphan();
-    std::vector<ResonanceStreamPlayback*> copy;
-    {
-        std::lock_guard<std::mutex> lock(internal_playbacks_mutex_);
-        copy.swap(internal_playbacks_);
-    }
-    for (ResonanceStreamPlayback* p : copy) {
-        if (p)
-            p->internal_orphan_owner_player();
-    }
+    playback_owner_link_->orphan();
     cleanup_shared_reflection();
 }
 
@@ -1653,7 +1645,7 @@ void ResonancePlayer::set_stream(const Ref<AudioStream>& p_stream) {
     if (!internal_stream.is_valid())
         internal_stream.instantiate();
     internal_stream->set_base_stream(logical_stream_);
-    internal_stream->set_stream_owner(this);
+    internal_stream->set_owner_link(playback_owner_link_);
     AudioStreamPlayer3D::set_stream(internal_stream);
 }
 
@@ -1754,7 +1746,7 @@ void ResonancePlayer::_update_stream_setup() {
     const Ref<AudioStream> engine_s = AudioStreamPlayer3D::get_stream();
     if (internal_stream.is_valid() && engine_s == internal_stream) {
         if (ResonanceStream* ris = Object::cast_to<ResonanceStream>(internal_stream.ptr())) {
-            ris->set_stream_owner(this);
+            ris->set_owner_link(playback_owner_link_);
             ris->set_base_stream(logical_stream_);
         }
         return;
@@ -1763,7 +1755,7 @@ void ResonancePlayer::_update_stream_setup() {
     if (!internal_stream.is_valid())
         internal_stream.instantiate();
     internal_stream->set_base_stream(logical_stream_);
-    internal_stream->set_stream_owner(this);
+    internal_stream->set_owner_link(playback_owner_link_);
     AudioStreamPlayer3D::set_stream(internal_stream);
 }
 
